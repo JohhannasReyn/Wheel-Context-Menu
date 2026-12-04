@@ -111,8 +111,9 @@ Two ways to restore it:
   ```
 
   Windows updates have undone this tweak before and may again. If the
-  modern menu comes back, check both keys. The mod logs a note at startup
-  when it finds neither.
+  modern menu comes back, check both keys. With logging turned on (the
+  mod's Advanced tab), the mod notes at startup when it finds only one of
+  the keys, or neither.
 
 ## Other programs
 
