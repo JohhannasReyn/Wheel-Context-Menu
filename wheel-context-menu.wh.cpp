@@ -182,7 +182,7 @@ takes the menu, so use one at a time.
   - choose: Choose the highlighted item
   - nothing: Do nothing
   - close: Close the menu
-  - back: Go back to the previous menu
+  - back: Go back to the previous menu, or close it from the first one
 - showLast: none
   $name: Show the last choice
   $description: Shows a greyed, non-selectable note of the last item chosen from a wheel and how long ago, so an accidental click can be identified at a glance. Choices made in the standard menu are not recorded.
@@ -2724,8 +2724,13 @@ static void OnLeftUp() {
             ActivateIndex(target);
         else if (cfg.emptyClick == 2)
             CloseWheel();
-        else if (cfg.emptyClick == 3)
-            GoBack();  // out of a submenu; nothing to do at the top level
+        else if (cfg.emptyClick == 3) {
+            // Out of a submenu, or out of the menu when already at the top.
+            if (g.stack.size() < 2)
+                CloseWheel();
+            else
+                GoBack();
+        }
     }
     g.pressed = false;
 }
