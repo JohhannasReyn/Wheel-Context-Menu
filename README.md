@@ -78,7 +78,9 @@ Windhawk, which then take over again.
 | Theme | Dark, light, or match Windows |
 | Use the Windows accent color | Colors the outline and highlight with your accent |
 | Tilt to spin, speed, response, dead band | Whether and how mouse movement spins the wheel (off by default) |
-| Item spacing | Degrees between items |
+| Item spacing | Degrees between items in the wheel; row height in the list shapes |
+| Text size | Size of the menu text; the rest of the menu scales with it |
+| Show menu icons | Shows the icons the menu's own items carry |
 | Wrap long lists | Let long lists wrap round instead of stopping at the ends |
 | Fade out after | Seconds of no input before the wheel fades away |
 | Label and edge opacity | How solid the labels are at the centre and toward the ends |
@@ -92,10 +94,25 @@ is set to another language.
 
 ## Windows 11
 
-Explorer's modern context menu is not a classic menu, so the wheel appears
-only where the classic one would: after **Show more options**, with
-Shift + right-click, or everywhere if you restore the classic menu, for
-example with the "Classic context menu on Windows 11" mod.
+Explorer's modern context menu is not a classic menu, so the wheel only
+appears where the classic one would: after "Show more options", with
+Shift + right-click, or everywhere once the classic menu is restored.
+
+Two ways to restore it:
+
+- The **Classic context menu on Windows 11** mod from the Windhawk catalog.
+  It works without registry changes and is the recommended route.
+- The registry tweak. Since the November 2026 update for 25H2 two keys are
+  needed, both with an empty default value, then restart Explorer:
+
+  ```
+  HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32
+  HKCU\Software\Classes\CLSID\{51668040-5e31-4023-bbe3-149163bd80f1}\InprocServer32
+  ```
+
+  Windows updates have undone this tweak before and may again. If the
+  modern menu comes back, check both keys. The mod logs a note at startup
+  when it finds neither.
 
 ## Other programs
 
@@ -113,7 +130,7 @@ takes the menu, so use one at a time.
 
 ## Known limits
 
-- Menu icons are not shown.
+- Icons that a program draws itself (owner-drawn) are not shown.
 - A menu whose top level has owner-drawn items with no readable text is
   shown as the standard menu instead. Inside a submenu such items show as
   "Item N".
