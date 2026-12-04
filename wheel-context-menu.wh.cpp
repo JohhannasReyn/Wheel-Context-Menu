@@ -53,8 +53,23 @@ Windhawk, which then take over again.
 
 Explorer's modern context menu is not a classic menu, so the wheel only
 appears where the classic one would: after "Show more options", with
-Shift + right-click, or everywhere if you restore the classic menu (for
-example with the "Classic context menu on Windows 11" mod).
+Shift + right-click, or everywhere once the classic menu is restored.
+
+Two ways to restore it:
+
+- The **Classic context menu on Windows 11** mod from the Windhawk catalog.
+  It works without registry changes and is the recommended route.
+- The registry tweak. Since the November 2026 update for 25H2 two keys are
+  needed, both with an empty default value, then restart Explorer:
+
+  ```
+  HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32
+  HKCU\Software\Classes\CLSID\{51668040-5e31-4023-bbe3-149163bd80f1}\InprocServer32
+  ```
+
+  Windows updates have undone this tweak before and may again. If the
+  modern menu comes back, check both keys. The mod logs a note at startup
+  when it finds neither.
 
 ## Other programs
 
@@ -3529,8 +3544,37 @@ BOOL WINAPI TrackPopupMenu_Hook(HMENU hMenu, UINT uFlags, int x, int y,
     return ret;
 }
 
+// The wheel can only replace the classic menu. On Windows 11 the modern
+// menu comes first unless it is disabled, by the catalog's classic-menu
+// mod or by the registry tweak below; this only reports what it finds.
+void NoteClassicMenuState() {
+    static const wchar_t* const kKeys[] = {
+        L"Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}"
+        L"\\InprocServer32",
+        L"Software\\Classes\\CLSID\\{51668040-5e31-4023-bbe3-149163bd80f1}"
+        L"\\InprocServer32",
+    };
+    int present = 0;
+    for (const wchar_t* key : kKeys) {
+        HKEY h = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, key, 0, KEY_READ, &h) ==
+            ERROR_SUCCESS) {
+            RegCloseKey(h);
+            present++;
+        }
+    }
+    if (present == 0) {
+        Wh_Log(L"Classic-menu registry keys not found. If the modern menu "
+               L"appears first, see the Windows 11 section of the readme.");
+    } else if (present == 1) {
+        Wh_Log(L"Only one of the two classic-menu registry keys is present; "
+               L"since the November 2026 update both are needed.");
+    }
+}
+
 BOOL Wh_ModInit() {
     Wh_Log(L"Init");
+    NoteClassicMenuState();
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                        reinterpret_cast<LPCWSTR>(&WheelProc), &g_inst);

@@ -94,10 +94,25 @@ is set to another language.
 
 ## Windows 11
 
-Explorer's modern context menu is not a classic menu, so the wheel appears
-only where the classic one would: after **Show more options**, with
-Shift + right-click, or everywhere if you restore the classic menu, for
-example with the "Classic context menu on Windows 11" mod.
+Explorer's modern context menu is not a classic menu, so the wheel only
+appears where the classic one would: after "Show more options", with
+Shift + right-click, or everywhere once the classic menu is restored.
+
+Two ways to restore it:
+
+- The **Classic context menu on Windows 11** mod from the Windhawk catalog.
+  It works without registry changes and is the recommended route.
+- The registry tweak. Since the November 2026 update for 25H2 two keys are
+  needed, both with an empty default value, then restart Explorer:
+
+  ```
+  HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32
+  HKCU\Software\Classes\CLSID\{51668040-5e31-4023-bbe3-149163bd80f1}\InprocServer32
+  ```
+
+  Windows updates have undone this tweak before and may again. If the
+  modern menu comes back, check both keys. The mod logs a note at startup
+  when it finds neither.
 
 ## Other programs
 
