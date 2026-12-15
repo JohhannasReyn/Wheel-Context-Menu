@@ -2560,7 +2560,14 @@ static void PeekSubmenus(POINT p, double now) {
     int from = -1;
     const bool peekHere = !(top > 0 && g.childByHover && !g.childEntered);
     if (want && !g.pressed && peekHere) {
-        const int hi = HighlightIndexAt(p);
+        // Which entry is meant: the one scrolled to; else the one under the
+        // cursor; else, while the mouse is driving, the entry the peek is
+        // already on, so crossing the gap to it doesn't swap it for the
+        // entry on the centre line.
+        int hi = HighlightIndexAt(p);
+        if (!g.tiltHeld && g.peek.on && HitTestLabel(p) < 0 &&
+            g.peek.from < ItemCount())
+            hi = g.peek.from;
         if (hi != g.peekSuppress) g.peekSuppress = -1;  // highlight moved on
         if (hi >= 0 && hi < ItemCount() && hi != g.peekSuppress) {
             const Item& it = g.stack[top].items[size_t(hi)];
