@@ -38,6 +38,7 @@ It needs Windows 10 or 11 and targets `explorer.exe` by default.
 | Click outside the wheel | Dismiss |
 | Press and pull a label | Rearrange; the order is remembered for that menu |
 | Right-click inside the wheel | Open the standard menu |
+| Rest the cursor on an entry with a submenu | With "Open submenus on hover" turned on, opens it. With the parent menu on show (Stack or Alternate submenus), resting on another entry of the parent closes it again |
 
 ### Keyboard
 
@@ -73,6 +74,8 @@ Windhawk, which then take over again.
 | Opens on | Item highlighted on open: first, last choice, or Paste after Cut/Copy |
 | Recent choices on top | Moves your last few choices to the top |
 | Submenus | Replace, stack outward, or alternate |
+| Open submenus on hover | Rest the cursor on an entry to open its submenu; off by default |
+| Hover delay | How long the cursor rests before a submenu opens or closes |
 | Click on empty space | What a click inside the wheel but off any label does: choose the highlighted item, nothing, close, or go back |
 | Show the last choice | A greyed, non-selectable note of what you last chose from a wheel and how long ago: off, top of the list, bottom of the list, or centre of the wheel |
 | Theme | Dark, light, or match Windows |

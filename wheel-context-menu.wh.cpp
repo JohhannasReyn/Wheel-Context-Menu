@@ -2,7 +2,7 @@
 // @id              wheel-context-menu
 // @name            Wheel Context Menu
 // @description     Replaces classic context menus with a fading, rotating wheel you can spin, scroll, type into and rearrange
-// @version         0.2
+// @version         0.3
 // @author          Johhannas Reyn
 // @github          https://github.com/JohhannasReyn
 // @homepage        https://thegnosys.com
@@ -32,6 +32,10 @@ fade out toward the top and bottom of the arc.
   dismiss.
 - Press and pull a label to rearrange. The order is remembered for that menu.
 - Right-click inside the wheel for the standard menu.
+- Optional "Open submenus on hover": rest the cursor on an entry with a
+  submenu and it opens. With the parent menu on show (Stack or Alternate
+  submenus), rest on another entry of the parent and the submenu closes
+  again; if that entry has a submenu of its own, it opens in turn.
 
 **Keyboard**
 - Type a name to jump to it. Up / Down step, Left / Right jump to the ends.
@@ -127,6 +131,15 @@ takes the menu, so use one at a time.
   - replace: Replace the wheel
   - stack: Stack outward as rings
   - alternate: Alternate between two rings
+- hoverSubmenus: false
+  $name: Open submenus on hover
+  $description: >-
+    Resting the cursor on an entry with a submenu opens it. With the parent
+    menu on show (Stack or Alternate submenus), resting on another entry of
+    the parent closes it again.
+- hoverDelay: 350
+  $name: Hover delay (ms)
+  $description: How long the cursor has to rest on an entry before a submenu opens or closes.
 - theme: dark
   $name: Theme
   $options:
@@ -307,6 +320,8 @@ struct Config {
     // Submenus: 0 replace the wheel's contents, 1 stack outward as rings,
     // 2 alternate between an inner and an outer ring.
     int menuMode = 0;
+    bool hoverSubs = false;      // rest on an entry to open its submenu
+    float hoverDelaySec = 0.35f; // how long the cursor rests first
     float ringGap = 16.0f;       // rim of one ring to the labels of the next
     float minStepDeg = 3.5f;     // finest label spacing on outer rings
     float parentDim = 0.55f;     // opacity of the rings behind the active one
@@ -492,6 +507,12 @@ struct Wheel {
     double target = 0.0;     // detent the wheel eases toward when not tilting
     int wheelAccum = 0;
     bool tiltHeld = false;   // wheel/keys took over; tilt waits for movement
+    // Submenus on hover: the entry the cursor is resting on, and since when.
+    size_t hoverDepth = 0;
+    int hoverIdx = -1;
+    double hoverSince = 0.0;
+    bool hoverArmed = true;  // false until the cursor moves after an open/close
+    POINT hoverArmPos = {};
     POINT holdPos = {};
 
     double openTime = 0.0;
@@ -1026,8 +1047,10 @@ static void LayoutLevel() {
         g.outerPx = g.tiltR = g.stack.back().rimPx;
     }
 
-    // Window: the rings plus a margin for a label dragged past the rim.
-    float need = std::max(cfg.outerRadius * s, g.outerPx) + 120 * s;
+    // Window: the rings on show plus a margin for a label dragged past the
+    // rim. Sized from the actual rim, which shrinks to fit short labels, so
+    // large text sizes don't pay for the full radius.
+    float need = g.outerPx + 120 * s;
     if (Straight()) {
         // Tall enough for the rows on show, up to the height of the screen.
         float rows = 90.0f / cfg.stepDeg + 1.0f;
@@ -1860,6 +1883,10 @@ static const std::vector<Setting>& Settings() {
          [](float x) { cfg.menuMode = int(x); },
          {{L"Replace the wheel", 0}, {L"Stack outward", 1},
           {L"Alternate", 2}}},
+        {L"Hover submenus", L"opt_Hoversubmenus",
+         [] { return cfg.hoverSubs ? 1.0f : 0.0f; },
+         [](float x) { cfg.hoverSubs = x > 0.5f; },
+         {{L"On", 1}, {L"Off", 0}}},
         {L"Empty click", L"opt_Emptyclick",
          [] { return float(cfg.emptyClick); },
          [](float x) { cfg.emptyClick = int(x); },
@@ -2202,6 +2229,7 @@ static void RunCustom(const std::wstring& command) {
 
 static void ClampPosition();
 static void GoBack();
+static void ActivateIndex(int idx);
 
 static void Touch() {
     g.lastInput = Now();
@@ -2263,18 +2291,25 @@ static void FitListView(Level& lvl, double keep, int rows) {
     lvl.viewWant = w;
 }
 
-// Index of the label under the point, or -1.
-static int HitTestLabel(POINT pt) {
-    if (g.dragging || g.stack.empty()) return -1;
-    const Level& lvl = g.stack.back();
+// Index of the label of level `d` under the point, or -1. Levels behind
+// the active one sit where they were drawn: on the entry the next level
+// hangs off, or (regular list) on their own view.
+static int HitTestLevel(size_t d, POINT pt) {
+    if (g.dragging || d >= g.stack.size()) return -1;
+    const Level& lvl = g.stack[d];
     if (lvl.widths.size() != lvl.items.size()) return -1;
+    const bool active = d + 1 == g.stack.size();
+    const double ref = active ? TopRef()
+                       : cfg.shape == 1 ? lvl.view
+                                        : g.stack[d + 1].savedRot;
+    const double step = lvl.step > 0.0f ? lvl.step : cfg.stepDeg;
     const double dx = double(g.side) * (pt.x - g.center.x);
     const double dy = double(pt.y - g.center.y);
     if (dx <= 0.0) return -1;
     if (Straight()) {
         // Rows: a whole row in the list, the label itself in the sliding list.
         const double rowH = RowHeight(), sc = g.scale;
-        const double q = TopRef() + dy / rowH;
+        const double q = ref + dy / rowH;
         const long long k = std::llround(q);
         if (k < 0 || k >= (long long)lvl.items.size()) return -1;
         const Item& it = lvl.items[size_t(k)];
@@ -2293,18 +2328,69 @@ static int HitTestLabel(POINT pt) {
         return (dx >= lo && dx <= hi) ? int(k) : -1;
     }
     const double r = std::sqrt(dx * dx + dy * dy);
-    const double q = g.rot + std::atan2(dy, dx) * 180.0 / kPi / TopStep();
+    const double q = ref + std::atan2(dy, dx) * 180.0 / kPi / step;
     const long long k = std::llround(q);
     if (k < 0 || k >= (long long)lvl.items.size()) return -1;
     const double s = g.scale;
-    const double lateral =
-        std::fabs(q - double(k)) * TopStep() * kPi / 180.0 * r;
+    const double lateral = std::fabs(q - double(k)) * step * kPi / 180.0 * r;
     if (lateral > cfg.pillHeight * s * 0.5 + 2.0 * s) return -1;
     const Item& it = lvl.items[size_t(k)];
     const double w = lvl.widths[size_t(k)] + ExtraWidth(lvl, it, float(s));
     const double r0 = lvl.innerPx, pad = cfg.pillPad * s;
     if (r < r0 - pad || r > r0 + w + pad) return -1;
     return int(k);
+}
+
+// Index of the active level's label under the point, or -1.
+static int HitTestLabel(POINT pt) {
+    return g.stack.empty() ? -1 : HitTestLevel(g.stack.size() - 1, pt);
+}
+
+// Submenus on hover. Rest on an entry with a submenu to open it. With the
+// parent on show, rest on another of its entries to close the submenu
+// again; if that entry has a submenu it opens on the next dwell. After an
+// open or close the cursor has to move before another dwell can start, so a
+// cursor left still can't drill through nested submenus by itself.
+static void HoverSubmenus(POINT p, double now) {
+    if (!cfg.hoverSubs || g.stack.empty() || g.pressed || g.dragging ||
+        g.tiltHeld || g.closing || !InsideWheel(p)) {
+        g.hoverIdx = -1;
+        return;
+    }
+    if (!g.hoverArmed) {
+        const double ax = p.x - g.hoverArmPos.x, ay = p.y - g.hoverArmPos.y;
+        const double arm = 6.0 * g.scale;
+        if (ax * ax + ay * ay < arm * arm) return;
+        g.hoverArmed = true;
+    }
+    const size_t top = g.stack.size() - 1;
+    size_t depth = top;
+    int idx = HitTestLevel(top, p);
+    if (idx >= 0) {
+        const Item& it = g.stack[top].items[size_t(idx)];
+        if (it.sub.empty() || it.disabled || it.id == ID_BACK) idx = -1;
+    } else if (top > 0 && RingVisible(top - 1)) {
+        depth = top - 1;
+        idx = HitTestLevel(depth, p);
+        // The entry the open submenu hangs off keeps it open.
+        if (idx >= 0 && idx == int(std::llround(g.stack[top].savedRot)))
+            idx = -1;
+    }
+    if (idx < 0) {
+        g.hoverIdx = -1;
+    } else if (g.hoverIdx != idx || g.hoverDepth != depth) {
+        g.hoverDepth = depth;
+        g.hoverIdx = idx;
+        g.hoverSince = now;
+    } else if (now - g.hoverSince >= cfg.hoverDelaySec) {
+        g.hoverIdx = -1;
+        g.hoverArmed = false;
+        g.hoverArmPos = p;
+        if (depth == top)
+            ActivateIndex(idx);
+        else
+            GoBack();
+    }
 }
 
 // The item that is highlighted, and that a click or Enter will choose: the
@@ -2776,6 +2862,7 @@ static void Tick(double dt) {
     const bool inside = InsideWheel(p);
     if ((p.x != g.lastCursor.x || p.y != g.lastCursor.y) && inside) Touch();
     g.lastCursor = p;
+    HoverSubmenus(p, now);
 
     if (!g.typed.empty() && now - g.typedTime > cfg.typeResetSec)
         g.typed.clear();
@@ -2844,7 +2931,15 @@ static void Tick(double dt) {
     }
     ClampPosition();
     // Tilt settles on the next item like a scroll step; keep it off the note.
-    if (v != 0.0) AvoidNote(v > 0 ? 1 : -1);
+    if (v != 0.0) {
+        AvoidNote(v > 0 ? 1 : -1);
+        // Pushing past the end holds rot on the last real item, not the note.
+        const int n = ItemCount();
+        if (!Wrapping() && !g.dragging && n > 1) {
+            if (IsNote(0)) g.rot = std::max(g.rot, 1.0);
+            if (IsNote(n - 1)) g.rot = std::min(g.rot, double(n - 2));
+        }
+    }
 
     if (!g.closing && now - g.lastInput > cfg.idleTimeoutSec)
         StartClose(cfg.fadeOutSec, true);
@@ -3156,6 +3251,9 @@ static void LoadConfig() {
     cfg.preferLeft = side == L"left";
     cfg.preselect = opensOn == L"first" ? 0 : opensOn == L"last" ? 1 : 2;
     cfg.menuMode = submenus == L"stack" ? 1 : submenus == L"alternate" ? 2 : 0;
+    cfg.hoverSubs = Wh_GetIntSetting(L"hoverSubmenus") != 0;
+    cfg.hoverDelaySec =
+        float(std::clamp(Wh_GetIntSetting(L"hoverDelay"), 50, 2000)) / 1000.0f;
     cfg.theme = theme == L"light" ? 1 : theme == L"system" ? 2 : 0;
     cfg.mruCount = std::clamp(Wh_GetIntSetting(L"recentOnTop"), 0, 8);
     cfg.accentOutline = Wh_GetIntSetting(L"accent") != 0;
@@ -3557,7 +3655,7 @@ BOOL WINAPI TrackPopupMenu_Hook(HMENU hMenu, UINT uFlags, int x, int y,
 // The wheel can only replace the classic menu. On Windows 11 the modern
 // menu comes first unless it is disabled, by the catalog's classic-menu
 // mod or by the registry tweak below; this only reports what it finds.
-void NoteClassicMenuState() {
+static void NoteClassicMenuState() {
     static const wchar_t* const kKeys[] = {
         L"Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}"
         L"\\InprocServer32",
