@@ -32,11 +32,15 @@ fade out toward the top and bottom of the arc.
   dismiss.
 - Press and pull a label to rearrange. The order is remembered for that menu.
 - Right-click inside the wheel for the standard menu.
-- Optional "Open submenus on hover": rest the cursor on an entry with a
-  submenu and it opens; rest on another entry of the menu it came from and
-  it closes again, opening that entry's own submenu if it has one. While
-  this is on, submenus always stack outward, so the menu under the cursor
-  never changes or moves while you point at it.
+- Optional "Expand submenus on hover": the highlighted entry's submenu
+  opens at once, whether you scrolled to the entry or pointed at it, and
+  closes as the highlight moves on. The scroll wheel and keyboard stay on
+  the menu you are in, so you can scroll straight past entries with
+  submenus. To work in the submenu, move the cursor out towards it or into
+  it; move back over the parent (or back the way you came) to return.
+  While this is on, submenus always stack outward, so the menu under the
+  cursor never changes or moves while you point at it. The opening
+  animation (fade, grow, fan or none) and its length can be chosen.
 
 **Keyboard**
 - Type a name to jump to it. Up / Down step, Left / Right jump to the ends.
@@ -134,15 +138,23 @@ takes the menu, so use one at a time.
   - stack: Stack outward as rings
   - alternate: Alternate between two rings
 - hoverSubmenus: false
-  $name: Open submenus on hover
+  $name: Expand submenus on hover
   $description: >-
-    Resting the cursor on an entry with a submenu opens it, and resting on
-    another entry of the menu it came from closes it again. Submenus stack
-    outward while this is on, so the menu you are pointing at never moves
-    under the cursor.
-- hoverDelay: 150
-  $name: Hover delay (ms)
-  $description: How long the cursor has to rest on an entry before a submenu opens or closes.
+    The highlighted entry's submenu opens at once, whether you scrolled or
+    pointed to it, and closes again as the highlight moves on. Scrolling and
+    the keyboard stay on the menu you are in until you move the cursor out
+    towards the submenu or into it. Submenus stack outward while this is on,
+    so the menu you are pointing at never moves under the cursor.
+- expandTime: 100
+  $name: Submenu expansion time (ms)
+  $description: How long the opening animation runs. Menu options offers 50 to 450 ms in steps of 50; any other value here shows there as "Custom".
+- expandAnim: fade
+  $name: Submenu expansion animation
+  $options:
+  - fade: Fade in
+  - grow: Grow out from the parent
+  - fan: Fan out from the entry
+  - none: None
 - theme: dark
   $name: Theme
   $options:
@@ -323,8 +335,9 @@ struct Config {
     // Submenus: 0 replace the wheel's contents, 1 stack outward as rings,
     // 2 alternate between an inner and an outer ring.
     int menuMode = 0;
-    bool hoverSubs = false;      // rest on an entry to open its submenu
-    float hoverDelaySec = 0.15f; // how long the cursor rests first
+    bool hoverSubs = false;      // the highlighted entry's submenu peeks open
+    float expandSec = 0.10f;     // how long the peek's opening animation runs
+    int expandAnim = 0;          // 0 fade, 1 grow, 2 fan, 3 none
     float ringGap = 16.0f;       // rim of one ring to the labels of the next
     float minStepDeg = 3.5f;     // finest label spacing on outer rings
     float parentDim = 0.55f;     // opacity of the rings behind the active one
@@ -511,12 +524,21 @@ struct Wheel {
     double target = 0.0;     // detent the wheel eases toward when not tilting
     int wheelAccum = 0;
     bool tiltHeld = false;   // wheel/keys took over; tilt waits for movement
-    // Submenus on hover: the entry the cursor is resting on, and since when.
-    size_t hoverDepth = 0;
-    int hoverIdx = -1;
-    double hoverSince = 0.0;
-    bool hoverArmed = true;  // false until the cursor moves after an open/close
-    POINT hoverArmPos = {};
+    // Submenus on hover. The highlighted entry's submenu is shown as a
+    // "peek": laid out like the next ring out but not on the stack, so the
+    // scroll wheel and keyboard stay on the menu you are in.
+    struct {
+        bool on = false;
+        Level lvl;
+        int from = -1;          // the entry it hangs off (on the top level)
+        double t0 = 0.0;        // when it appeared, for the animation
+        double startProg = 0.0; // the cursor's outward progress then
+    } peek;
+    // A submenu that took the focus by cursor movement: how it did, so the
+    // matching movement hands the focus back.
+    bool childByHover = false;  // focus moved out by hover, not a click
+    bool childEntered = false;  // the cursor has been inside it
+    double childStartProg = 0.0;
     POINT holdPos = {};
 
     double openTime = 0.0;
@@ -861,6 +883,7 @@ static bool EnsureBackground() {
     if (cfg.innerOutline) radii.push_back(cfg.hubRadius * g.scale);
     for (size_t d = 0; d < g.stack.size(); d++)
         if (RingVisible(d)) radii.push_back(g.stack[d].rimPx);
+    if (g.peek.on && cfg.menuMode == 1) radii.push_back(g.peek.lvl.rimPx);
     if (g.bg && g.bgSize == g.size && g.bgSide == g.side &&
         g.bgRadii == radii)
         return true;
@@ -1037,6 +1060,7 @@ static void LayoutLevel() {
         float rim = 0.0f;
         for (size_t d = 0; d <= top; d++)
             rim = place(g.stack[d], d == 0 ? base : rim + gap);
+        if (g.peek.on) rim = place(g.peek.lvl, rim + gap);
         g.outerPx = rim;
         g.tiltR = g.stack.front().rimPx;
     } else if (cfg.menuMode == 2 && top >= 1) {
@@ -1103,6 +1127,7 @@ static bool EnsureResources() {
 
 // While an item is being dragged there is one extra (empty) slot in the list.
 static int HighlightIndexAt(POINT pt);
+static double PeekRef();
 
 static int SlotCount() { return ItemCount() + (g.dragging ? 1 : 0); }
 
@@ -1433,6 +1458,31 @@ static void Render() {
     }
     drawLevel(g.stack[topIdx], TopRef(),
               g.dragging ? -1 : HighlightIndexAt(g.lastCursor), true, 1.0f);
+
+    // The peeked submenu, dimmed like a parent ring, opening with the
+    // chosen animation: it fades in, grows out from the parent's rim, or
+    // fans out from the entry it hangs off.
+    if (g.peek.on && cfg.menuMode == 1 && !g.dragging) {
+        const double dur = std::max(0.001, double(cfg.expandSec));
+        float t = cfg.expandAnim == 3
+                      ? 1.0f
+                      : float(std::clamp((Now() - g.peek.t0) / dur, 0.0, 1.0));
+        const float e = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
+        Level anim = g.peek.lvl;
+        float dim = cfg.parentDim;
+        if (cfg.expandAnim == 0) {
+            dim *= e;
+        } else if (cfg.expandAnim == 1) {
+            const float from = g.stack[topIdx].rimPx;
+            anim.innerPx = from + (anim.innerPx - from) * e;
+            anim.rimPx = from + (anim.rimPx - from) * e;
+            dim *= 0.3f + 0.7f * e;
+        } else if (cfg.expandAnim == 2) {
+            anim.step = std::max(0.05f, anim.step * e);
+            dim *= 0.3f + 0.7f * e;
+        }
+        drawLevel(anim, PeekRef(), -1, false, dim);
+    }
 
     if (g.dragging) {
         // The carried item rides on the cursor.
@@ -1941,11 +1991,16 @@ static const std::vector<Setting>& Settings() {
              if (cfg.hoverSubs) cfg.menuMode = 1;  // see BuildOptionsItem
          },
          {{L"On", 1}, {L"Off", 0}}},
-        {L"Hover delay", L"opt_Hoverdelay",
-         [] { return cfg.hoverDelaySec; },
-         [](float x) { cfg.hoverDelaySec = x; },
-         {{L"50 ms", 0.05f}, {L"150 ms", 0.15f}, {L"250 ms", 0.25f},
-          {L"350 ms", 0.35f}, {L"450 ms", 0.45f}}},
+        {L"Expansion time", L"opt_Expandtime",
+         [] { return cfg.expandSec; },
+         [](float x) { cfg.expandSec = x; },
+         {{L"50 ms", 0.05f}, {L"100 ms", 0.10f}, {L"150 ms", 0.15f},
+          {L"200 ms", 0.20f}, {L"250 ms", 0.25f}, {L"300 ms", 0.30f},
+          {L"350 ms", 0.35f}, {L"400 ms", 0.40f}, {L"450 ms", 0.45f}}},
+        {L"Expansion animation", L"opt_Expandanim",
+         [] { return float(cfg.expandAnim); },
+         [](float x) { cfg.expandAnim = int(x); },
+         {{L"Fade in", 0}, {L"Grow out", 1}, {L"Fan out", 2}, {L"None", 3}}},
         {L"Empty click", L"opt_Emptyclick",
          [] { return float(cfg.emptyClick); },
          [](float x) { cfg.emptyClick = int(x); },
@@ -2001,6 +2056,20 @@ static Item BuildOptionsItem() {
                          L"they always stack outward then";
             }
             if (ch.checked) current = ch.text;
+            entry.sub.push_back(std::move(ch));
+        }
+        if (current == L"custom" && IsSetting(st, L"opt_Expandtime")) {
+            // A value set in Windhawk that none of the presets match.
+            Item ch;
+            ch.text = L"Custom (" +
+                      std::to_wstring(int(std::lround(cur * 1000.0f))) +
+                      L" ms)";
+            ch.id = ID_OPT_BASE + int(k) * 32 + 31;
+            ch.radio = true;
+            ch.checked = true;
+            ch.disabled = true;
+            ch.why = L"Set in the mod's settings in Windhawk";
+            current = ch.text;
             entry.sub.push_back(std::move(ch));
         }
         entry.text = std::wstring(st.name) + L": " + current;
@@ -2340,6 +2409,12 @@ static void UpdateExtent() {
         top = std::min(top, (0.0 - lvl.view) * rowH - rowH * 0.5);
         bottom = std::max(bottom, (double(n - 1) - lvl.view) * rowH + rowH * 0.5);
     }
+    if (g.peek.on && cfg.menuMode == 1) {
+        const Level& lvl = g.peek.lvl;
+        const int n = int(lvl.items.size());
+        top = std::min(top, (0.0 - lvl.view) * rowH - rowH * 0.5);
+        bottom = std::max(bottom, (double(n - 1) - lvl.view) * rowH + rowH * 0.5);
+    }
     g.extTop = top;
     g.extBottom = bottom;
 }
@@ -2365,15 +2440,8 @@ static void FitListView(Level& lvl, double keep, int rows) {
 // Index of the label of level `d` under the point, or -1. Levels behind
 // the active one sit where they were drawn: on the entry the next level
 // hangs off, or (regular list) on their own view.
-static int HitTestLevel(size_t d, POINT pt) {
-    if (g.dragging || d >= g.stack.size()) return -1;
-    const Level& lvl = g.stack[d];
+static int HitTestIn(const Level& lvl, double ref, double step, POINT pt) {
     if (lvl.widths.size() != lvl.items.size()) return -1;
-    const bool active = d + 1 == g.stack.size();
-    const double ref = active ? TopRef()
-                       : cfg.shape == 1 ? lvl.view
-                                        : g.stack[d + 1].savedRot;
-    const double step = lvl.step > 0.0f ? lvl.step : cfg.stepDeg;
     const double dx = double(g.side) * (pt.x - g.center.x);
     const double dy = double(pt.y - g.center.y);
     if (dx <= 0.0) return -1;
@@ -2412,67 +2480,122 @@ static int HitTestLevel(size_t d, POINT pt) {
     return int(k);
 }
 
+static int HitTestLevel(size_t d, POINT pt) {
+    if (g.dragging || d >= g.stack.size()) return -1;
+    const Level& lvl = g.stack[d];
+    const bool active = d + 1 == g.stack.size();
+    const double ref = active ? TopRef()
+                       : cfg.shape == 1 ? lvl.view
+                                        : g.stack[d + 1].savedRot;
+    const double step = lvl.step > 0.0f ? lvl.step : cfg.stepDeg;
+    return HitTestIn(lvl, ref, step, pt);
+}
+
 // Index of the active level's label under the point, or -1.
 static int HitTestLabel(POINT pt) {
     return g.stack.empty() ? -1 : HitTestLevel(g.stack.size() - 1, pt);
 }
 
-// Submenus on hover. Rest on an entry with a submenu to open it. With the
-// parent on show, rest on another of its entries to close the submenu
-// again; if that entry has a submenu it opens on the next dwell. After an
-// open or close the cursor has to move before another dwell can start, so a
-// cursor left still can't drill through nested submenus by itself.
-static void HoverSubmenus(POINT p, double now) {
-    if (!cfg.hoverSubs || g.stack.empty() || g.pressed || g.dragging ||
-        g.tiltHeld || g.closing || !InsideWheel(p)) {
-        g.hoverIdx = -1;
+// Where the peek is drawn: its first real entry level with the parent
+// entry it hangs off, so it stays put when it becomes the real level.
+static double PeekRef() {
+    const Level& parent = g.stack.back();
+    const double pstep = parent.step > 0.0f ? parent.step : cfg.stepDeg;
+    const double cstep = g.peek.lvl.step > 0.0f ? g.peek.lvl.step : pstep;
+    const double ratio = Straight() ? 1.0 : pstep / cstep;
+    return 1.0 - (double(g.peek.from) - TopRef()) * ratio;
+}
+
+// How far the cursor has moved out towards the next ring: its radius in
+// the wheel, its distance beside the cursor in the straight shapes.
+static double OutwardProgress(POINT p) {
+    const double dx = double(g.side) * (p.x - g.center.x);
+    const double dy = double(p.y - g.center.y);
+    return Straight() ? dx : std::sqrt(dx * dx + dy * dy);
+}
+
+// Whether the point is on a level's band: its labels or the space between
+// them, out to its rim.
+static bool OverLevelBand(const Level& lvl, POINT p) {
+    const double prog = OutwardProgress(p);
+    const double pad = cfg.pillPad * g.scale;
+    if (double(g.side) * (p.x - g.center.x) <= 0.0) return false;
+    return prog >= lvl.innerPx - pad && prog <= lvl.rimPx;
+}
+
+// Submenus on hover, as a peek (see Wheel::peek). Runs every frame.
+static void PeekSubmenus(POINT p, double now) {
+    const bool want = cfg.hoverSubs && cfg.menuMode == 1 && !g.stack.empty() &&
+                      !g.dragging && !g.closing;
+    const size_t top = g.stack.empty() ? 0 : g.stack.size() - 1;
+
+    // Focus moved out to a submenu by cursor movement: the matching movement
+    // back hands it to the parent again.
+    if (want && top > 0 && g.childByHover && !g.pressed) {
+        const Level& child = g.stack[top];
+        const Level& parent = g.stack[top - 1];
+        if (OverLevelBand(child, p)) g.childEntered = true;
+        const bool back = g.childEntered
+                              ? OverLevelBand(parent, p)
+                              : OutwardProgress(p) <
+                                    g.childStartProg - 28.0 * g.scale;
+        if (back) {
+            GoBack();
+            return;  // the peek for that entry comes back next frame
+        }
+    }
+
+    // Which entry's submenu to show.
+    int from = -1;
+    if (want && !g.pressed) {
+        const int hi = HighlightIndexAt(p);
+        if (hi >= 0 && hi < ItemCount()) {
+            const Item& it = g.stack[top].items[size_t(hi)];
+            if (!it.sub.empty() && !it.disabled && it.id != ID_BACK) from = hi;
+        }
+    }
+    if (from < 0) {
+        if (g.peek.on) {
+            g.peek.on = false;
+            g.peek.lvl = Level();
+            LayoutLevel();
+            g.forceRender = true;
+        }
         return;
     }
-    if (!g.hoverArmed) {
-        const double ax = p.x - g.hoverArmPos.x, ay = p.y - g.hoverArmPos.y;
-        const double arm = 6.0 * g.scale;
-        if (ax * ax + ay * ay < arm * arm) return;
-        g.hoverArmed = true;
+    if (!g.peek.on || g.peek.from != from) {
+        // Build it from the model, as entering it would (see ActivateIndex).
+        const Item it = g.stack[top].items[size_t(from)];
+        std::vector<Item>* parentSrc = g.stack[top].src;
+        Item* srcItem = parentSrc ? FindSame(*parentSrc, it) : nullptr;
+        if (srcItem) LoadSubmenu(*srcItem);
+        Level lvl;
+        lvl.savedRot = double(from);
+        lvl.src = srcItem ? &srcItem->sub : nullptr;
+        lvl.rootText = top == 0 ? it.text : g.stack[top].rootText;
+        const std::vector<Item>& kids = srcItem ? srcItem->sub : it.sub;
+        lvl.items.push_back(MI(L"\x2039 Back", ID_BACK));
+        lvl.items.insert(lvl.items.end(), kids.begin(), kids.end());
+        g.peek.lvl = std::move(lvl);
+        g.peek.on = true;
+        g.peek.from = from;
+        g.peek.t0 = now;
+        g.peek.startProg = OutwardProgress(p);
+        LayoutLevel();
+        g.forceRender = true;
     }
-    const size_t top = g.stack.size() - 1;
-    size_t depth = top;
-    int idx = HitTestLevel(top, p);
-    // What the dwell is keyed on: the entry itself on the active level; on
-    // the parent just "over the parent", so moving along it towards nothing
-    // in particular still closes the submenu once the delay has passed.
-    int key = idx;
-    if (idx >= 0) {
-        const Item& it = g.stack[top].items[size_t(idx)];
-        if (it.sub.empty() || it.disabled || it.id == ID_BACK) key = idx = -1;
-    } else if (top > 0 && RingVisible(top - 1)) {
-        depth = top - 1;
-        idx = HitTestLevel(depth, p);
-        // The entry the open submenu hangs off keeps it open.
-        if (idx >= 0 && idx == int(std::llround(g.stack[top].savedRot)))
-            idx = -1;
-        key = idx >= 0 ? -2 : -1;
-    }
-    if (key == -1) {
-        g.hoverIdx = -1;
-    } else if (g.hoverIdx != key || g.hoverDepth != depth) {
-        g.hoverDepth = depth;
-        g.hoverIdx = key;
-        g.hoverSince = now;
-    } else if (now - g.hoverSince >= cfg.hoverDelaySec) {
-        g.hoverIdx = -1;
-        g.hoverArmed = false;
-        g.hoverArmPos = p;
-        if (depth == top) {
-            ActivateIndex(idx);
-        } else {
-            // Over the parent: close the open submenu and, if the entry the
-            // cursor is on has one, open it in the same step.
-            GoBack();
-            if (g.stack.size() == depth + 1 && idx >= 0 && idx < ItemCount()) {
-                const Item& it = g.stack.back().items[size_t(idx)];
-                if (!it.sub.empty() && !it.disabled) ActivateIndex(idx);
-            }
-        }
+    if (cfg.shape == 1) g.peek.lvl.view = g.peek.lvl.viewWant = PeekRef();
+    if (now - g.peek.t0 < cfg.expandSec) g.forceRender = true;
+
+    // Hand the focus to the peek when the cursor heads out to it.
+    if (g.pressed) return;
+    const bool entered = OverLevelBand(g.peek.lvl, p);
+    const double prog = OutwardProgress(p);
+    if (entered || prog - g.peek.startProg > 28.0 * g.scale) {
+        ActivateIndex(from);
+        g.childByHover = true;
+        g.childEntered = entered;
+        g.childStartProg = prog;
     }
 }
 
@@ -2741,6 +2864,10 @@ static void OpenWheel(POINT pt) {
     g.dragging = false;
     g.typed.clear();
     g.stack.clear();
+    g.peek.on = false;
+    g.peek.lvl = Level();
+    g.childByHover = false;
+    g.childEntered = false;
     RefreshOptionsItem();
     g.stack.push_back(BuildRootLevel());
     LayoutLevel();
@@ -2801,6 +2928,10 @@ static void GoBack() {
     if (g.stack.size() < 2 || g.dragging) return;
     const double restored = g.stack.back().savedRot;
     g.stack.pop_back();
+    g.peek.on = false;
+    g.peek.lvl = Level();
+    g.childByHover = false;
+    g.childEntered = false;
     g.typed.clear();
     LayoutLevel();
     g.rot = g.target = restored;
@@ -2821,6 +2952,10 @@ static void ActivateIndex(int idx) {
     const bool atRoot = g.stack.size() == 1;
     const std::wstring rootText = atRoot ? it.text : g.stack.back().rootText;
     if (!it.sub.empty()) {
+        g.peek.on = false;  // it becomes the real level
+        g.peek.lvl = Level();
+        g.childByHover = false;
+        g.childEntered = false;
         // Build the submenu from the model, not from our display copy, so a
         // rearranged submenu shows its saved order.
         std::vector<Item>* parentSrc = g.stack.back().src;
@@ -2945,7 +3080,7 @@ static void Tick(double dt) {
     const bool inside = InsideWheel(p);
     if ((p.x != g.lastCursor.x || p.y != g.lastCursor.y) && inside) Touch();
     g.lastCursor = p;
-    HoverSubmenus(p, now);
+    PeekSubmenus(p, now);
 
     if (!g.typed.empty() && now - g.typedTime > cfg.typeResetSec)
         g.typed.clear();
@@ -3335,8 +3470,11 @@ static void LoadConfig() {
     cfg.preselect = opensOn == L"first" ? 0 : opensOn == L"last" ? 1 : 2;
     cfg.menuMode = submenus == L"stack" ? 1 : submenus == L"alternate" ? 2 : 0;
     cfg.hoverSubs = Wh_GetIntSetting(L"hoverSubmenus") != 0;
-    cfg.hoverDelaySec =
-        float(std::clamp(Wh_GetIntSetting(L"hoverDelay"), 0, 2000)) / 1000.0f;
+    cfg.expandSec =
+        float(std::clamp(Wh_GetIntSetting(L"expandTime"), 0, 2000)) / 1000.0f;
+    const std::wstring anim = StrSetting(L"expandAnim");
+    cfg.expandAnim = anim == L"grow" ? 1 : anim == L"fan" ? 2
+                   : anim == L"none" ? 3 : 0;
     cfg.theme = theme == L"light" ? 1 : theme == L"system" ? 2 : 0;
     cfg.mruCount = std::clamp(Wh_GetIntSetting(L"recentOnTop"), 0, 8);
     cfg.accentOutline = Wh_GetIntSetting(L"accent") != 0;
@@ -3459,10 +3597,12 @@ struct FrameKey {
     int highlight = -1;
     double view = 0;
     std::wstring typed;
+    int peekFrom = -1;
 };
 
 static bool NeedsRender(FrameKey* last) {
     FrameKey now;
+    now.peekFrom = g.peek.on ? g.peek.from : -1;
     now.rot = g.rot;
     now.gap = g.gapPos;
     now.opacity = g.opacity;
@@ -3482,7 +3622,7 @@ static bool NeedsRender(FrameKey* last) {
         now.depth == last->depth && now.size == last->size &&
         now.side == last->side && now.dragging == last->dragging &&
         now.highlight == last->highlight && now.view == last->view &&
-        now.typed == last->typed;
+        now.typed == last->typed && now.peekFrom == last->peekFrom;
     g.forceRender = false;
     *last = now;
     return !same;

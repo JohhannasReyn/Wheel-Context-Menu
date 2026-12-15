@@ -38,7 +38,7 @@ It needs Windows 10 or 11 and targets `explorer.exe` by default.
 | Click outside the wheel | Dismiss |
 | Press and pull a label | Rearrange; the order is remembered for that menu |
 | Right-click inside the wheel | Open the standard menu |
-| Rest the cursor on an entry with a submenu | With "Open submenus on hover" turned on, opens it; resting on another entry of the menu it came from closes it again. Submenus always stack outward while this is on |
+| Highlight an entry with a submenu (scroll to it or point at it) | With "Expand submenus on hover" turned on, its submenu opens at once and closes as the highlight moves on. Scrolling stays on the menu you are in; move the cursor out towards the submenu, or into it, to work in it, and back over the parent to return |
 
 ### Keyboard
 
@@ -74,8 +74,9 @@ Windhawk, which then take over again.
 | Opens on | Item highlighted on open: first, last choice, or Paste after Cut/Copy |
 | Recent choices on top | Moves your last few choices to the top |
 | Submenus | Replace, stack outward, or alternate |
-| Open submenus on hover | Rest the cursor on an entry to open its submenu; off by default. Forces Submenus to "Stack outward", so the menu under the cursor never moves |
-| Hover delay | How long the cursor rests before a submenu opens or closes |
+| Expand submenus on hover | The highlighted entry's submenu opens at once; off by default. Forces Submenus to "Stack outward", so the menu under the cursor never moves |
+| Submenu expansion time | How long the opening animation runs (50 to 450 ms from Menu options; any value in Windhawk) |
+| Submenu expansion animation | Fade in, grow out from the parent, fan out from the entry, or none |
 | Click on empty space | What a click inside the wheel but off any label does: choose the highlighted item, nothing, close, or go back |
 | Show the last choice | A greyed, non-selectable note of what you last chose from a wheel and how long ago: off, top of the list, bottom of the list, or centre of the wheel |
 | Theme | Dark, light, or match Windows |
