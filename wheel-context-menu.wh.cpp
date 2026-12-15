@@ -33,9 +33,10 @@ fade out toward the top and bottom of the arc.
 - Press and pull a label to rearrange. The order is remembered for that menu.
 - Right-click inside the wheel for the standard menu.
 - Optional "Open submenus on hover": rest the cursor on an entry with a
-  submenu and it opens. With the parent menu on show (Stack or Alternate
-  submenus), rest on another entry of the parent and the submenu closes
-  again; if that entry has a submenu of its own, it opens in turn.
+  submenu and it opens; rest on another entry of the menu it came from and
+  it closes again, opening that entry's own submenu if it has one. While
+  this is on, submenus always stack outward, so the menu under the cursor
+  never changes or moves while you point at it.
 
 **Keyboard**
 - Type a name to jump to it. Up / Down step, Left / Right jump to the ends.
@@ -127,6 +128,7 @@ takes the menu, so use one at a time.
   $description: How many recent choices to move to the top of the wheel. 0 turns this off.
 - submenus: replace
   $name: Submenus
+  $description: With "Open submenus on hover" turned on, submenus always stack outward, whatever is chosen here.
   $options:
   - replace: Replace the wheel
   - stack: Stack outward as rings
@@ -134,9 +136,10 @@ takes the menu, so use one at a time.
 - hoverSubmenus: false
   $name: Open submenus on hover
   $description: >-
-    Resting the cursor on an entry with a submenu opens it. With the parent
-    menu on show (Stack or Alternate submenus), resting on another entry of
-    the parent closes it again.
+    Resting the cursor on an entry with a submenu opens it, and resting on
+    another entry of the menu it came from closes it again. Submenus stack
+    outward while this is on, so the menu you are pointing at never moves
+    under the cursor.
 - hoverDelay: 350
   $name: Hover delay (ms)
   $description: How long the cursor has to rest on an entry before a submenu opens or closes.
@@ -408,6 +411,7 @@ struct Item {
     bool hoisted = false;     // shown at the top as a recent choice
     bool radio = false;       // one of a group of exclusive choices
     bool checked = false;     // the current choice in that group
+    std::wstring why;         // for a greyed option: why it can't be chosen
 
     // For real menu items.
     UINT cmd = 0;             // command ID
@@ -1526,6 +1530,53 @@ static void Render() {
                        DWRITE_MEASURING_MODE_NATURAL);
     }
 
+    // Why a greyed option can't be chosen, shown just below the cursor while
+    // it is highlighted.
+    if (!g.dragging && !g.stack.empty()) {
+        const int hi = HighlightIndexAt(g.lastCursor);
+        const std::vector<Item>& top = g.stack.back().items;
+        if (hi >= 0 && hi < int(top.size()) && top[size_t(hi)].disabled &&
+            !top[size_t(hi)].why.empty()) {
+            const std::wstring& why = top[size_t(hi)].why;
+            setT(identity);
+            const float maxW = 240 * s;
+            IDWriteTextLayout* layout = nullptr;
+            if (SUCCEEDED(g.dw->CreateTextLayout(why.c_str(),
+                                                 UINT32(why.size()), g.fmt,
+                                                 maxW, 400 * s, &layout))) {
+                layout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+                DWRITE_TEXT_METRICS tm = {};
+                float tw = maxW, th = halfH * 2;
+                if (SUCCEEDED(layout->GetMetrics(&tm))) {
+                    tw = std::min(maxW, tm.widthIncludingTrailingWhitespace);
+                    th = std::max(th, tm.height);
+                }
+                const float cx = float(g.lastCursor.x - g.center.x) + c;
+                const float cy = float(g.lastCursor.y - g.center.y) + c;
+                const float ty = cy + 28 * s + th * 0.5f;
+                D2D1_ROUNDED_RECT rr;
+                rr.rect = RectF(cx - tw * 0.5f - pad, ty - th * 0.5f - 4 * s,
+                                cx + tw * 0.5f + pad, ty + th * 0.5f + 4 * s);
+                rr.radiusX = rr.radiusY = 5 * s;
+                const D2D1_COLOR_F bgc = Color(cfg.bgColor);
+                g.brush->SetColor(&bgc);
+                g.brush->SetOpacity(0.95f);
+                g.rt->FillRoundedRectangle(&rr, g.brush);
+                const D2D1_COLOR_F oc = Color(cfg.outlineColor);
+                g.brush->SetColor(&oc);
+                g.brush->SetOpacity(0.6f);
+                g.rt->DrawRoundedRectangle(&rr, g.brush, 1.0f * s, nullptr);
+                const D2D1_COLOR_F col = Color(cfg.textColor);
+                g.brush->SetColor(&col);
+                g.brush->SetOpacity(0.85f);
+                g.rt->DrawTextLayout(D2D1::Point2F(cx - tw * 0.5f, ty - th * 0.5f),
+                                     layout, g.brush,
+                                     D2D1_DRAW_TEXT_OPTIONS_NONE);
+                layout->Release();
+            }
+        }
+    }
+
     setT(identity);
     const HRESULT hr = g.rt->EndDraw(nullptr, nullptr);
     if (hr == HRESULT(D2DERR_RECREATE_TARGET)) {
@@ -1880,12 +1931,15 @@ static const std::vector<Setting>& Settings() {
          {{L"Plain", 0}, {L"Windows accent", 1}}},
         {L"Submenus", L"opt_Submenus",
          [] { return float(cfg.menuMode); },
-         [](float x) { cfg.menuMode = int(x); },
+         [](float x) { cfg.menuMode = cfg.hoverSubs ? 1 : int(x); },
          {{L"Replace the wheel", 0}, {L"Stack outward", 1},
           {L"Alternate", 2}}},
         {L"Hover submenus", L"opt_Hoversubmenus",
          [] { return cfg.hoverSubs ? 1.0f : 0.0f; },
-         [](float x) { cfg.hoverSubs = x > 0.5f; },
+         [](float x) {
+             cfg.hoverSubs = x > 0.5f;
+             if (cfg.hoverSubs) cfg.menuMode = 1;  // see BuildOptionsItem
+         },
          {{L"On", 1}, {L"Off", 0}}},
         {L"Empty click", L"opt_Emptyclick",
          [] { return float(cfg.emptyClick); },
@@ -1933,6 +1987,14 @@ static Item BuildOptionsItem() {
             ch.id = ID_OPT_BASE + int(k) * 32 + int(c);
             ch.radio = true;
             ch.checked = std::fabs(st.choices[c].value - cur) < 0.001f;
+            // Submenus on hover need the parent on show and in place, so
+            // only "Stack outward" is open while that is on.
+            if (cfg.hoverSubs && IsSetting(st, L"opt_Submenus") &&
+                st.choices[c].value != 1.0f) {
+                ch.disabled = true;
+                ch.why = L"Not available while submenus open on hover: "
+                         L"they always stack outward then";
+            }
             if (ch.checked) current = ch.text;
             entry.sub.push_back(std::move(ch));
         }
@@ -1992,11 +2054,15 @@ static void ApplyOption(int id) {
     // Only a new shape or submenu mode moves the lists.
     if (IsSetting(all[k], L"opt_Shape") ||
         IsSetting(all[k], L"opt_Submenus") ||
+        IsSetting(all[k], L"opt_Hoversubmenus") ||
         IsSetting(all[k], L"opt_Textsize"))
         ResetListViews();
     // Remember it; see LoadConfig for how this meets the mod's settings.
     Wh_SetIntValue(all[k].key,
                    int(std::lround(all[k].choices[c].value * 100.0f)));
+    // Turning hover on also moved submenus to "Stack outward"; keep that.
+    if (IsSetting(all[k], L"opt_Hoversubmenus") && cfg.hoverSubs)
+        Wh_SetIntValue(L"opt_Submenus", 100);
 }
 
 // ---------------------------------------------------------------------------
@@ -3318,6 +3384,8 @@ static void LoadConfig() {
         const int v = Wh_GetIntValue(key.c_str(), INT_MIN);
         if (v != INT_MIN) st.set(float(v) / 100.0f);
     }
+    // Submenus on hover need the parent on show and in place.
+    if (cfg.hoverSubs) cfg.menuMode = 1;
 }
 
 // ---------------------------------------------------------------------------
