@@ -166,9 +166,9 @@ takes the menu, so use one at a time.
 - accent: true
   $name: Use the Windows accent color
   $description: Colors the outline and the highlight with your Windows accent color.
-- tilt: true
+- tilt: false
   $name: Tilt to spin
-  $description: Spin the wheel by moving the mouse above or below the centre band.
+  $description: Spin the wheel by moving the mouse above or below the centre band. Off by default, because the labels then move while you reach for them.
 - tiltSpeed: 18
   $name: Tilt speed
   $description: Items per second at full tilt.
@@ -330,7 +330,7 @@ struct Config {
     float tiltRange = 0.55f;     // fraction of the radius where tilt maxes out
     float wheelHoldPx = 14.0f;   // mouse travel that hands control back to tilt
     float snapRate = 16.0f;      // detent easing; higher = snappier
-    bool tilt = true;
+    bool tilt = false;
     bool wrap = false;           // off: stop at the first and last item
     bool guides = false;         // draw the dead-band lines
 
