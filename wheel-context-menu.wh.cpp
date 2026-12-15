@@ -1941,6 +1941,11 @@ static const std::vector<Setting>& Settings() {
              if (cfg.hoverSubs) cfg.menuMode = 1;  // see BuildOptionsItem
          },
          {{L"On", 1}, {L"Off", 0}}},
+        {L"Hover delay", L"opt_Hoverdelay",
+         [] { return cfg.hoverDelaySec; },
+         [](float x) { cfg.hoverDelaySec = x; },
+         {{L"50 ms", 0.05f}, {L"150 ms", 0.15f}, {L"250 ms", 0.25f},
+          {L"350 ms", 0.35f}, {L"450 ms", 0.45f}}},
         {L"Empty click", L"opt_Emptyclick",
          [] { return float(cfg.emptyClick); },
          [](float x) { cfg.emptyClick = int(x); },
