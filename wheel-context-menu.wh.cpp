@@ -2535,19 +2535,23 @@ static void PeekSubmenus(POINT p, double now) {
         const Level& child = g.stack[top];
         const Level& parent = g.stack[top - 1];
         if (OverLevelBand(child, p)) g.childEntered = true;
+        // Back over the parent ring once the cursor has been in the
+        // submenu; back inside the parent's rim at all if it never was.
         const bool back = g.childEntered
                               ? OverLevelBand(parent, p)
-                              : OutwardProgress(p) <
-                                    g.childStartProg - 28.0 * g.scale;
+                              : OutwardProgress(p) < parent.rimPx;
         if (back) {
             GoBack();
             return;  // the peek for that entry comes back next frame
         }
     }
 
-    // Which entry's submenu to show.
+    // Which entry's submenu to show. A submenu that took the focus by
+    // movement shows none of its own until the cursor has entered it, so
+    // the focus can't run away outward on its own.
     int from = -1;
-    if (want && !g.pressed) {
+    const bool peekHere = !(top > 0 && g.childByHover && !g.childEntered);
+    if (want && !g.pressed && peekHere) {
         const int hi = HighlightIndexAt(p);
         if (hi >= 0 && hi < ItemCount()) {
             const Item& it = g.stack[top].items[size_t(hi)];
@@ -2587,11 +2591,13 @@ static void PeekSubmenus(POINT p, double now) {
     if (cfg.shape == 1) g.peek.lvl.view = g.peek.lvl.viewWant = PeekRef();
     if (now - g.peek.t0 < cfg.expandSec) g.forceRender = true;
 
-    // Hand the focus to the peek when the cursor heads out to it.
+    // Hand the focus to the peek once the cursor is out past the parent's
+    // rim: in the gap, or on the peek itself.
     if (g.pressed) return;
     const bool entered = OverLevelBand(g.peek.lvl, p);
     const double prog = OutwardProgress(p);
-    if (entered || prog - g.peek.startProg > 28.0 * g.scale) {
+    if (double(g.side) * (p.x - g.center.x) > 0.0 &&
+        (entered || prog > g.stack[top].rimPx)) {
         ActivateIndex(from);
         g.childByHover = true;
         g.childEntered = entered;
