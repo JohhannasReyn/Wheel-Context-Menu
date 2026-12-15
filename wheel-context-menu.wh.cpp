@@ -538,6 +538,7 @@ struct Wheel {
     // matching movement hands the focus back.
     bool childByHover = false;  // focus moved out by hover, not a click
     bool childEntered = false;  // the cursor has been inside it
+    bool childLeftParent = false; // the cursor has been off the parent ring
     double childStartProg = 0.0;
     // After Back, that entry's submenu stays closed until the highlight
     // has left it and come back.
@@ -2532,17 +2533,21 @@ static void PeekSubmenus(POINT p, double now) {
                       !g.dragging && !g.closing;
     const size_t top = g.stack.empty() ? 0 : g.stack.size() - 1;
 
-    // Focus moved out to a submenu by cursor movement: the matching movement
-    // back hands it to the parent again.
-    if (want && top > 0 && g.childByHover && !g.pressed) {
+    // A focused submenu hands the focus back to its parent when the cursor
+    // comes back over the parent ring (after having left it, so a click on
+    // the parent entry doesn't bounce straight back). One that took the
+    // focus by movement and was never entered also hands it back as soon
+    // as the cursor is back inside the parent's rim.
+    if (want && top > 0 && !g.pressed) {
         const Level& child = g.stack[top];
         const Level& parent = g.stack[top - 1];
+        const bool overParent = OverLevelBand(parent, p);
         if (OverLevelBand(child, p)) g.childEntered = true;
-        // Back over the parent ring once the cursor has been in the
-        // submenu; back inside the parent's rim at all if it never was.
-        const bool back = g.childEntered
-                              ? OverLevelBand(parent, p)
-                              : OutwardProgress(p) < parent.rimPx;
+        if (!overParent) g.childLeftParent = true;
+        const bool back =
+            g.childLeftParent &&
+            (overParent || (g.childByHover && !g.childEntered &&
+                            OutwardProgress(p) < parent.rimPx));
         if (back) {
             GoBack(false);
             return;  // the peek for that entry comes back next frame
@@ -2605,6 +2610,7 @@ static void PeekSubmenus(POINT p, double now) {
         ActivateIndex(from);
         g.childByHover = true;
         g.childEntered = entered;
+        g.childLeftParent = true;
         g.childStartProg = prog;
     }
 }
@@ -2970,6 +2976,7 @@ static void ActivateIndex(int idx) {
         g.peek.lvl = Level();
         g.childByHover = false;
         g.childEntered = false;
+        g.childLeftParent = false;
         g.peekSuppress = -1;
         // Build the submenu from the model, not from our display copy, so a
         // rearranged submenu shows its saved order.
