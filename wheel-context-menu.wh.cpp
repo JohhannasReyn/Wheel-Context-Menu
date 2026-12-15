@@ -456,6 +456,7 @@ enum : int { R_NONE = 0, R_COMMAND, R_NATIVE };
 struct Level {
     std::vector<Item> items;
     double savedRot = 0.0;  // parent's position, restored on Back
+    int fromIdx = 0;        // the parent entry this level hangs off
     std::vector<float> widths;  // measured label widths, px
     float widthScale = 0.0f;
     std::vector<Item>* src = nullptr;  // where this level lives in the model
@@ -543,6 +544,10 @@ struct Wheel {
     // After Back, that entry's submenu stays closed until the highlight
     // has left it and come back.
     int peekSuppress = -1;
+    // A submenu taken over without moving anything may sit with its list
+    // position outside 0..N-1; the first scroll step brings it back.
+    bool rotFree = false;
+    double rotFreeAt = 0.0;
     POINT holdPos = {};
 
     double openTime = 0.0;
@@ -1456,9 +1461,9 @@ static void Render() {
     const size_t topIdx = g.stack.size() - 1;
     for (size_t d = 0; d < topIdx; d++) {
         if (!RingVisible(d)) continue;
-        const double came = g.stack[d + 1].savedRot;
-        drawLevel(g.stack[d], shape == 1 ? g.stack[d].view : came,
-                  int(std::llround(came)), false, cfg.parentDim);
+        const Level& next = g.stack[d + 1];
+        drawLevel(g.stack[d], shape == 1 ? g.stack[d].view : next.savedRot,
+                  next.fromIdx, false, cfg.parentDim);
     }
     drawLevel(g.stack[topIdx], TopRef(),
               g.dragging ? -1 : HighlightIndexAt(g.lastCursor), true, 1.0f);
@@ -2502,12 +2507,16 @@ static int HitTestLabel(POINT pt) {
 
 // Where the peek is drawn: its first real entry level with the parent
 // entry it hangs off, so it stays put when it becomes the real level.
-static double PeekRef() {
-    const Level& parent = g.stack.back();
+static double ChildRef(const Level& parent, double parentRef,
+                       const Level& child, int from) {
     const double pstep = parent.step > 0.0f ? parent.step : cfg.stepDeg;
-    const double cstep = g.peek.lvl.step > 0.0f ? g.peek.lvl.step : pstep;
+    const double cstep = child.step > 0.0f ? child.step : pstep;
     const double ratio = Straight() ? 1.0 : pstep / cstep;
-    return 1.0 - (double(g.peek.from) - TopRef()) * ratio;
+    return 1.0 - (double(from) - parentRef) * ratio;
+}
+
+static double PeekRef() {
+    return ChildRef(g.stack.back(), TopRef(), g.peek.lvl, g.peek.from);
 }
 
 // How far the cursor has moved out towards the next ring: its radius in
@@ -2591,6 +2600,7 @@ static void PeekSubmenus(POINT p, double now) {
         if (srcItem) LoadSubmenu(*srcItem);
         Level lvl;
         lvl.savedRot = double(from);
+        lvl.fromIdx = from;
         lvl.src = srcItem ? &srcItem->sub : nullptr;
         lvl.rootText = top == 0 ? it.text : g.stack[top].rootText;
         const std::vector<Item>& kids = srcItem ? srcItem->sub : it.sub;
@@ -2633,7 +2643,9 @@ static int HighlightIndexAt(POINT pt) {
         const int h = HitTestLabel(pt);
         if (h >= 0) return h;
     }
-    return Mod(std::llround(g.rot), ItemCount());
+    const int n = ItemCount();
+    const long long r = std::llround(g.rot);
+    return Wrapping() ? Mod(r, n) : int(std::clamp(r, 0LL, (long long)(n - 1)));
 }
 
 static void BeginDrag(int idx) {
@@ -2704,8 +2716,13 @@ static void ClampPosition() {
         while (g.rot >= N) { g.rot -= N; g.target -= N; }
         while (g.rot < 0)  { g.rot += N; g.target += N; }
     } else {
-        g.rot = std::clamp(g.rot, 0.0, double(N - 1));
-        g.target = std::clamp(g.target, 0.0, double(N - 1));
+        double lo = 0.0, hi = double(N - 1);
+        if (g.rotFree) {
+            lo = std::min(lo, g.rotFreeAt);
+            hi = std::max(hi, g.rotFreeAt);
+        }
+        g.rot = std::clamp(g.rot, lo, hi);
+        g.target = std::clamp(g.target, lo, hi);
     }
 }
 
@@ -2733,6 +2750,7 @@ static void AvoidNote(int dir) {
 static void StepBy(int n) {
     if (!g.open) return;
     Touch();
+    g.rotFree = false;
     // Stepping overrides tilt until the mouse actually moves again.
     g.tiltHeld = true;
     GetCursorPos(&g.holdPos);
@@ -2745,6 +2763,7 @@ static void StepBy(int n) {
 static void JumpTo(int idx) {
     if (!g.open || g.dragging) return;
     Touch();
+    g.rotFree = false;
     g.tiltHeld = true;
     GetCursorPos(&g.holdPos);
     g.target = double(idx);
@@ -2952,6 +2971,7 @@ static void GoBack(bool suppressPeek) {
     if (g.stack.size() < 2 || g.dragging) return;
     const double restored = g.stack.back().savedRot;
     g.stack.pop_back();
+    g.rotFree = false;
     g.peek.on = false;
     g.peek.lvl = Level();
     g.childByHover = false;
@@ -2991,7 +3011,12 @@ static void ActivateIndex(int idx) {
         Item* srcItem = parentSrc ? FindSame(*parentSrc, it) : nullptr;
         if (srcItem) LoadSubmenu(*srcItem);
         Level lvl;
-        lvl.savedRot = double(idx);  // parent rests on the entry we came through
+        // With submenus on hover nothing moves: the parent stays where it
+        // is and the child sits where its peek was. Otherwise the parent
+        // rests on the entry we came through.
+        const bool keep = cfg.hoverSubs && cfg.menuMode == 1;
+        lvl.savedRot = keep ? g.rot : double(idx);
+        lvl.fromIdx = idx;
         lvl.src = srcItem ? &srcItem->sub : nullptr;
         lvl.rootText = rootText;
         const std::vector<Item>& kids = srcItem ? srcItem->sub : it.sub;
@@ -3001,6 +3026,15 @@ static void ActivateIndex(int idx) {
         g.typed.clear();
         LayoutLevel();
         g.rot = g.target = 1.0;  // first real entry
+        g.rotFree = false;
+        if (keep && cfg.shape != 1 && g.stack.size() >= 2) {
+            const size_t t = g.stack.size() - 1;
+            const double ref =
+                ChildRef(g.stack[t - 1], g.stack[t].savedRot, g.stack[t], idx);
+            g.rot = g.target = ref;
+            g.rotFree = true;
+            g.rotFreeAt = ref;
+        }
         if (cfg.shape == 1) {
             // Beside the row it came from when both are on show; otherwise
             // on the centre line.
@@ -3008,9 +3042,11 @@ static void ActivateIndex(int idx) {
             Level& child = g.stack[t];
             const Level& parent = g.stack[t - 1];
             child.view = child.viewWant =
-                cfg.menuMode != 0 ? 1.0 - (child.savedRot - parent.view) : 1.0;
-            FitListView(child, g.target, SlotCount());
-            child.view = child.viewWant;
+                cfg.menuMode != 0 ? 1.0 - (double(idx) - parent.view) : 1.0;
+            if (!keep) {
+                FitListView(child, g.target, SlotCount());
+                child.view = child.viewWant;
+            }
         }
         UpdateExtent();
         return;
