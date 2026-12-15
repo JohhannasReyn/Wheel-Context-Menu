@@ -539,6 +539,9 @@ struct Wheel {
     bool childByHover = false;  // focus moved out by hover, not a click
     bool childEntered = false;  // the cursor has been inside it
     double childStartProg = 0.0;
+    // After Back, that entry's submenu stays closed until the highlight
+    // has left it and come back.
+    int peekSuppress = -1;
     POINT holdPos = {};
 
     double openTime = 0.0;
@@ -2368,7 +2371,7 @@ static void RunCustom(const std::wstring& command) {
 // ---------------------------------------------------------------------------
 
 static void ClampPosition();
-static void GoBack();
+static void GoBack(bool suppressPeek = true);
 static void ActivateIndex(int idx);
 
 static void Touch() {
@@ -2541,7 +2544,7 @@ static void PeekSubmenus(POINT p, double now) {
                               ? OverLevelBand(parent, p)
                               : OutwardProgress(p) < parent.rimPx;
         if (back) {
-            GoBack();
+            GoBack(false);
             return;  // the peek for that entry comes back next frame
         }
     }
@@ -2553,7 +2556,8 @@ static void PeekSubmenus(POINT p, double now) {
     const bool peekHere = !(top > 0 && g.childByHover && !g.childEntered);
     if (want && !g.pressed && peekHere) {
         const int hi = HighlightIndexAt(p);
-        if (hi >= 0 && hi < ItemCount()) {
+        if (hi != g.peekSuppress) g.peekSuppress = -1;  // highlight moved on
+        if (hi >= 0 && hi < ItemCount() && hi != g.peekSuppress) {
             const Item& it = g.stack[top].items[size_t(hi)];
             if (!it.sub.empty() && !it.disabled && it.id != ID_BACK) from = hi;
         }
@@ -2874,6 +2878,7 @@ static void OpenWheel(POINT pt) {
     g.peek.lvl = Level();
     g.childByHover = false;
     g.childEntered = false;
+    g.peekSuppress = -1;
     RefreshOptionsItem();
     g.stack.push_back(BuildRootLevel());
     LayoutLevel();
@@ -2930,7 +2935,7 @@ static void OpenWheel(POINT pt) {
     ShowWindow(g.hwnd, SW_SHOWNOACTIVATE);
 }
 
-static void GoBack() {
+static void GoBack(bool suppressPeek) {
     if (g.stack.size() < 2 || g.dragging) return;
     const double restored = g.stack.back().savedRot;
     g.stack.pop_back();
@@ -2938,6 +2943,9 @@ static void GoBack() {
     g.peek.lvl = Level();
     g.childByHover = false;
     g.childEntered = false;
+    // An explicit Back keeps that submenu closed until the highlight has
+    // moved away and come back; the hover hand-back shows it as a peek.
+    g.peekSuppress = suppressPeek ? int(std::llround(restored)) : -1;
     g.typed.clear();
     LayoutLevel();
     g.rot = g.target = restored;
@@ -2962,6 +2970,7 @@ static void ActivateIndex(int idx) {
         g.peek.lvl = Level();
         g.childByHover = false;
         g.childEntered = false;
+        g.peekSuppress = -1;
         // Build the submenu from the model, not from our display copy, so a
         // rearranged submenu shows its saved order.
         std::vector<Item>* parentSrc = g.stack.back().src;
