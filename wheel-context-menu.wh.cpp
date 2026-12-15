@@ -140,7 +140,7 @@ takes the menu, so use one at a time.
     another entry of the menu it came from closes it again. Submenus stack
     outward while this is on, so the menu you are pointing at never moves
     under the cursor.
-- hoverDelay: 350
+- hoverDelay: 150
   $name: Hover delay (ms)
   $description: How long the cursor has to rest on an entry before a submenu opens or closes.
 - theme: dark
@@ -324,7 +324,7 @@ struct Config {
     // 2 alternate between an inner and an outer ring.
     int menuMode = 0;
     bool hoverSubs = false;      // rest on an entry to open its submenu
-    float hoverDelaySec = 0.35f; // how long the cursor rests first
+    float hoverDelaySec = 0.15f; // how long the cursor rests first
     float ringGap = 16.0f;       // rim of one ring to the labels of the next
     float minStepDeg = 3.5f;     // finest label spacing on outer rings
     float parentDim = 0.55f;     // opacity of the rings behind the active one
@@ -2452,10 +2452,18 @@ static void HoverSubmenus(POINT p, double now) {
         g.hoverIdx = -1;
         g.hoverArmed = false;
         g.hoverArmPos = p;
-        if (depth == top)
+        if (depth == top) {
             ActivateIndex(idx);
-        else
+        } else {
+            // Moving to a sibling: close the open submenu and, if the
+            // sibling has one, open it in the same step rather than after
+            // a second dwell.
             GoBack();
+            if (g.stack.size() == depth + 1 && idx < ItemCount()) {
+                const Item& it = g.stack.back().items[size_t(idx)];
+                if (!it.sub.empty() && !it.disabled) ActivateIndex(idx);
+            }
+        }
     }
 }
 
@@ -3319,7 +3327,7 @@ static void LoadConfig() {
     cfg.menuMode = submenus == L"stack" ? 1 : submenus == L"alternate" ? 2 : 0;
     cfg.hoverSubs = Wh_GetIntSetting(L"hoverSubmenus") != 0;
     cfg.hoverDelaySec =
-        float(std::clamp(Wh_GetIntSetting(L"hoverDelay"), 50, 2000)) / 1000.0f;
+        float(std::clamp(Wh_GetIntSetting(L"hoverDelay"), 0, 2000)) / 1000.0f;
     cfg.theme = theme == L"light" ? 1 : theme == L"system" ? 2 : 0;
     cfg.mruCount = std::clamp(Wh_GetIntSetting(L"recentOnTop"), 0, 8);
     cfg.accentOutline = Wh_GetIntSetting(L"accent") != 0;
