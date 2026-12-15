@@ -38,9 +38,10 @@ fade out toward the top and bottom of the arc.
   the menu you are in, so you can scroll straight past entries with
   submenus. To work in the submenu, move the cursor out towards it or into
   it; move back over the parent (or back the way you came) to return.
-  While this is on, submenus always stack outward, so the menu under the
-  cursor never changes or moves while you point at it. The opening
-  animation (fade, grow, fan or none) and its length can be chosen.
+  While this is on, the parent menu stays on show (Stack outward or
+  Alternate; not Replace), so the menu under the cursor never changes or
+  moves while you point at it. The opening animation (fade, grow, fan or
+  none) and its length can be chosen.
 
 **Keyboard**
 - Type a name to jump to it. Up / Down step, Left / Right jump to the ends.
@@ -132,7 +133,7 @@ takes the menu, so use one at a time.
   $description: How many recent choices to move to the top of the wheel. 0 turns this off.
 - submenus: replace
   $name: Submenus
-  $description: With "Open submenus on hover" turned on, submenus always stack outward, whatever is chosen here.
+  $description: With "Expand submenus on hover" turned on, "Replace the wheel" is not available, since the parent menu has to stay on show; "Replace" then behaves as "Stack outward".
   $options:
   - replace: Replace the wheel
   - stack: Stack outward as rings
@@ -143,8 +144,9 @@ takes the menu, so use one at a time.
     The highlighted entry's submenu opens at once, whether you scrolled or
     pointed to it, and closes again as the highlight moves on. Scrolling and
     the keyboard stay on the menu you are in until you move the cursor out
-    towards the submenu or into it. Submenus stack outward while this is on,
-    so the menu you are pointing at never moves under the cursor.
+    towards the submenu or into it. The parent menu stays on show while this
+    is on (Stack outward or Alternate), so the menu you are pointing at
+    never moves under the cursor.
 - expandTime: 100
   $name: Submenu expansion time (ms)
   $description: How long the opening animation runs. Menu options offers 50 to 450 ms in steps of 50; any other value here shows there as "Custom".
@@ -229,6 +231,10 @@ takes the menu, so use one at a time.
   - ""
   $name: Hidden items
   $description: Menu items to leave out of the wheel, by name. Use * as a wildcard, for example "Scan with*".
+- profileNames:
+  - ""
+  $name: Saved config names
+  $description: Names for the configs saved from Menu options, slot by slot. A blank name shows as "Profile 1", "Profile 2" and so on.
 - customItems:
   - - name: ""
       $name: Label
@@ -347,6 +353,8 @@ struct Config {
     // a submenu.
     int emptyClick = 0;
 
+    std::vector<std::wstring> profileNames;  // for the saved config slots
+
     // A greyed note of the last choice: 0 off, 1 top of the list, 2 bottom
     // of the list, 3 centre of the wheel.
     int lastNote = 0;
@@ -408,7 +416,17 @@ enum : int {
     ID_INFO = -6,         // the greyed "Last: ..." note; never selectable
     ID_REAL = 1,           // a real menu item; see cmd / hOwner / pos
     ID_OPT_BASE = 1000,   // radio choices: base + setting * 32 + choice
+    // Saved configs, inside Menu options. Slot 31 of LOAD is "Restore
+    // defaults". A question entry lists "Are you sure?", No and Yes.
+    ID_ACT_SAVE = 20000,
+    ID_ACT_NO = 20001,
+    ID_ACT_LOADQ = 20100,    // + slot: asks
+    ID_ACT_LOADYES = 20200,  // + slot: does it
+    ID_ACT_DELQ = 20300,
+    ID_ACT_DELYES = 20400,
 };
+constexpr int kProfileSlots = 12;
+constexpr int kDefaultsSlot = 31;
 
 // A menu item's icon, copied out of the menu: premultiplied BGRA, top-down.
 struct IconData {
@@ -540,6 +558,7 @@ struct Wheel {
     bool childByHover = false;  // focus moved out by hover, not a click
     bool childEntered = false;  // the cursor has been inside it
     bool childLeftParent = false; // the cursor has been off the parent ring
+    bool childOutward = true;   // it sits outside its parent (not Alternate's inner ring)
     double childStartProg = 0.0;
     // After Back, that entry's submenu stays closed until the highlight
     // has left it and come back.
@@ -695,7 +714,9 @@ static int ItemCount() { return int(g.stack.back().items.size()); }
 static bool RingVisible(size_t d) {
     const size_t n = g.stack.size();
     if (cfg.menuMode == 1) return true;
-    if (cfg.menuMode == 2) return d + 2 >= n;  // the deepest and its parent
+    // Alternate: the deepest and its parent. While a submenu peeks, the
+    // peek takes the parent's ring, as it would once it is real.
+    if (cfg.menuMode == 2) return g.peek.on ? d + 1 == n : d + 2 >= n;
     return d + 1 == n;
 }
 
@@ -892,7 +913,7 @@ static bool EnsureBackground() {
     if (cfg.innerOutline) radii.push_back(cfg.hubRadius * g.scale);
     for (size_t d = 0; d < g.stack.size(); d++)
         if (RingVisible(d)) radii.push_back(g.stack[d].rimPx);
-    if (g.peek.on && cfg.menuMode == 1) radii.push_back(g.peek.lvl.rimPx);
+    if (g.peek.on && cfg.menuMode != 0) radii.push_back(g.peek.lvl.rimPx);
     if (g.bg && g.bgSize == g.size && g.bgSide == g.side &&
         g.bgRadii == radii)
         return true;
@@ -1072,13 +1093,33 @@ static void LayoutLevel() {
         if (g.peek.on) rim = place(g.peek.lvl, rim + gap);
         g.outerPx = rim;
         g.tiltR = g.stack.front().rimPx;
-    } else if (cfg.menuMode == 2 && top >= 1) {
+    } else if (cfg.menuMode == 2 && (top >= 1 || g.peek.on)) {
+        // With submenus on hover a ring that is already out stays at its
+        // radius (moved out only if it would overlap), so a peek appearing
+        // or becoming real doesn't shift what the cursor is on.
+        auto outerAt = [&](const Level& out, float least) {
+            return cfg.hoverSubs && out.innerPx > least ? out.innerPx : least;
+        };
         for (size_t d = 0; d + 1 < top; d++) place(g.stack[d], base);  // hidden
-        const bool topInner = top % 2 == 0;
-        Level& in = g.stack[topInner ? top : top - 1];
-        Level& out = g.stack[topInner ? top - 1 : top];
-        g.tiltR = place(in, base);
-        g.outerPx = place(out, g.tiltR + gap);
+        if (g.peek.on) {
+            // The peek takes the ring the active level doesn't use; the
+            // active level's parent is hidden meanwhile.
+            if (top >= 1) place(g.stack[top - 1], base);
+            Level& act = g.stack[top];
+            if (top % 2 == 0) {
+                g.tiltR = place(act, base);
+                g.outerPx = place(g.peek.lvl, g.tiltR + gap);
+            } else {
+                g.tiltR = place(g.peek.lvl, base);
+                g.outerPx = place(act, outerAt(act, g.tiltR + gap));
+            }
+        } else {
+            const bool topInner = top % 2 == 0;
+            Level& in = g.stack[topInner ? top : top - 1];
+            Level& out = g.stack[topInner ? top - 1 : top];
+            g.tiltR = place(in, base);
+            g.outerPx = place(out, outerAt(out, g.tiltR + gap));
+        }
     } else {
         for (size_t d = 0; d <= top; d++) place(g.stack[d], base);
         g.outerPx = g.tiltR = g.stack.back().rimPx;
@@ -1471,7 +1512,7 @@ static void Render() {
     // The peeked submenu, dimmed like a parent ring, opening with the
     // chosen animation: it fades in, grows out from the parent's rim, or
     // fans out from the entry it hangs off.
-    if (g.peek.on && cfg.menuMode == 1 && !g.dragging) {
+    if (g.peek.on && cfg.menuMode != 0 && !g.dragging) {
         const double dur = std::max(0.001, double(cfg.expandSec));
         float t = cfg.expandAnim == 3
                       ? 1.0f
@@ -1482,7 +1523,9 @@ static void Render() {
         if (cfg.expandAnim == 0) {
             dim *= e;
         } else if (cfg.expandAnim == 1) {
-            const float from = g.stack[topIdx].rimPx;
+            const Level& act = g.stack[topIdx];
+            const float from =
+                anim.innerPx > act.innerPx ? act.rimPx : act.innerPx;
             anim.innerPx = from + (anim.innerPx - from) * e;
             anim.rimPx = from + (anim.rimPx - from) * e;
             dim *= 0.3f + 0.7f * e;
@@ -1990,14 +2033,16 @@ static const std::vector<Setting>& Settings() {
          {{L"Plain", 0}, {L"Windows accent", 1}}},
         {L"Submenus", L"opt_Submenus",
          [] { return float(cfg.menuMode); },
-         [](float x) { cfg.menuMode = cfg.hoverSubs ? 1 : int(x); },
+         [](float x) {
+             cfg.menuMode = (cfg.hoverSubs && int(x) == 0) ? 1 : int(x);
+         },
          {{L"Replace the wheel", 0}, {L"Stack outward", 1},
           {L"Alternate", 2}}},
         {L"Hover submenus", L"opt_Hoversubmenus",
          [] { return cfg.hoverSubs ? 1.0f : 0.0f; },
          [](float x) {
              cfg.hoverSubs = x > 0.5f;
-             if (cfg.hoverSubs) cfg.menuMode = 1;  // see BuildOptionsItem
+             if (cfg.hoverSubs && cfg.menuMode == 0) cfg.menuMode = 1;
          },
          {{L"On", 1}, {L"Off", 0}}},
         {L"Expansion time", L"opt_Expandtime",
@@ -2038,6 +2083,19 @@ static bool IsSetting(const Setting& st, const wchar_t* key) {
 }
 
 // The whole options subtree, reflecting cfg as it stands right now.
+// Saved configs live in the mod's storage as "cfg<slot>.<option key>".
+static std::wstring ProfileKey(int slot, const wchar_t* key) {
+    return L"cfg" + std::to_wstring(slot) + L"." + key;
+}
+static bool ProfileUsed(int slot) {
+    return Wh_GetIntValue(ProfileKey(slot, L"used").c_str(), 0) != 0;
+}
+static std::wstring ProfileName(int slot) {
+    if (slot < int(cfg.profileNames.size()) && !cfg.profileNames[size_t(slot)].empty())
+        return cfg.profileNames[size_t(slot)];
+    return L"Profile " + std::to_wstring(slot + 1);
+}
+
 static Item BuildOptionsItem() {
     Item root;
     root.text = L"Menu options";
@@ -2056,13 +2114,13 @@ static Item BuildOptionsItem() {
             ch.id = ID_OPT_BASE + int(k) * 32 + int(c);
             ch.radio = true;
             ch.checked = std::fabs(st.choices[c].value - cur) < 0.001f;
-            // Submenus on hover need the parent on show and in place, so
-            // only "Stack outward" is open while that is on.
+            // Submenus on hover need the parent on show, so "Replace the
+            // wheel" is out while that is on.
             if (cfg.hoverSubs && IsSetting(st, L"opt_Submenus") &&
-                st.choices[c].value != 1.0f) {
+                st.choices[c].value == 0.0f) {
                 ch.disabled = true;
-                ch.why = L"Not available while submenus open on hover: "
-                         L"they always stack outward then";
+                ch.why = L"Not available while submenus expand on hover: "
+                         L"the parent menu has to stay on show";
             }
             if (ch.checked) current = ch.text;
             entry.sub.push_back(std::move(ch));
@@ -2084,6 +2142,36 @@ static Item BuildOptionsItem() {
         entry.text = std::wstring(st.name) + L": " + current;
         root.sub.push_back(std::move(entry));
     }
+
+    // Saved configs: save, load (with "Restore defaults"), delete. Each
+    // load or delete goes through a question first.
+    auto question = [](const std::wstring& text, int yesId) {
+        Item q;
+        q.text = text;
+        q.id = ID_OPT_SETTING;
+        Item ask = MI(L"Are you sure?", ID_INFO);
+        q.sub.push_back(std::move(ask));
+        q.sub.push_back(MI(L"No", ID_ACT_NO));
+        q.sub.push_back(MI(L"Yes", yesId));
+        return q;
+    };
+    Item save = MI(L"Save config", ID_ACT_SAVE, true);
+    Item load = MI(L"Load config", ID_OPT_SETTING);
+    Item del = MI(L"Delete config", ID_OPT_SETTING);
+    load.sub.push_back(
+        question(L"Restore defaults", ID_ACT_LOADYES + kDefaultsSlot));
+    for (int i = 0; i < kProfileSlots; i++) {
+        if (!ProfileUsed(i)) continue;
+        load.sub.push_back(question(ProfileName(i), ID_ACT_LOADYES + i));
+        del.sub.push_back(question(ProfileName(i), ID_ACT_DELYES + i));
+    }
+    if (del.sub.empty()) {
+        del.disabled = true;
+        del.why = L"No saved configs yet";
+    }
+    root.sub.push_back(std::move(save));
+    root.sub.push_back(std::move(load));
+    root.sub.push_back(std::move(del));
     return root;
 }
 
@@ -2143,9 +2231,95 @@ static void ApplyOption(int id) {
     // Remember it; see LoadConfig for how this meets the mod's settings.
     Wh_SetIntValue(all[k].key,
                    int(std::lround(all[k].choices[c].value * 100.0f)));
-    // Turning hover on also moved submenus to "Stack outward"; keep that.
+    // Turning hover on may have moved submenus off "Replace"; keep that.
     if (IsSetting(all[k], L"opt_Hoversubmenus") && cfg.hoverSubs)
-        Wh_SetIntValue(L"opt_Submenus", 100);
+        Wh_SetIntValue(L"opt_Submenus", cfg.menuMode * 100);
+}
+
+static void CloseWheel();
+static void ClampPosition();
+static void UpdateExtent();
+static void GoBack(bool suppressPeek = true);
+
+// Back to the options level after a config action, with the model rebuilt.
+static void ReturnToOptions(int entryId) {
+    Item* opt = RefreshOptionsItem();
+    if (!opt || g.stack.size() < 2) return;
+    g.stack.resize(2);
+    const Item back = MI(L"\x2039 Back", ID_BACK);
+    Level& settings = g.stack[1];
+    settings.src = &opt->sub;
+    settings.items.assign(1, back);
+    settings.items.insert(settings.items.end(), opt->sub.begin(), opt->sub.end());
+    settings.widths.clear();
+    g.peek.on = false;
+    g.peek.lvl = Level();
+    g.rotFree = false;
+    g.typed.clear();
+    LayoutLevel();
+    double at = 1.0;
+    for (size_t i = 0; i < settings.items.size(); i++)
+        if (settings.items[i].id == entryId) at = double(i);
+    g.rot = g.target = at;
+    ClampPosition();
+    ResetListViews();
+    UpdateExtent();
+    g.forceRender = true;
+}
+
+static void SaveProfile() {
+    int slot = -1;
+    for (int i = 0; i < kProfileSlots && slot < 0; i++)
+        if (!ProfileUsed(i)) slot = i;
+    if (slot < 0) return;  // all slots taken; delete one first
+    for (const Setting& st : Settings())
+        Wh_SetIntValue(ProfileKey(slot, st.key).c_str(),
+                       int(std::lround(st.get() * 100.0f)));
+    Wh_SetIntValue(ProfileKey(slot, L"used").c_str(), 1);
+    ReturnToOptions(ID_ACT_SAVE);
+}
+
+static void LoadProfile(int slot) {
+    for (const Setting& st : Settings()) {
+        const int v = Wh_GetIntValue(ProfileKey(slot, st.key).c_str(), INT_MIN);
+        if (v == INT_MIN) continue;
+        st.set(float(v) / 100.0f);
+        Wh_SetIntValue(st.key, v);  // becomes the override, as a choice would
+    }
+    if (cfg.hoverSubs && cfg.menuMode == 0) cfg.menuMode = 1;
+    g.scale = g.dpiScale * cfg.textScale;
+    g.side = cfg.preferLeft ? -1 : 1;
+    ApplyTheme();
+    ReturnToOptions(ID_OPT_SETTING);
+}
+
+static void DeleteProfile(int slot) {
+    for (const Setting& st : Settings())
+        Wh_DeleteValue(ProfileKey(slot, st.key).c_str());
+    Wh_DeleteValue(ProfileKey(slot, L"used").c_str());
+    ReturnToOptions(ID_OPT_SETTING);
+}
+
+// Config entries inside Menu options. Returns false for anything else.
+static bool RunConfigAction(int id) {
+    if (id == ID_ACT_SAVE) {
+        SaveProfile();
+    } else if (id == ID_ACT_NO) {
+        GoBack();
+    } else if (id == ID_ACT_LOADYES + kDefaultsSlot) {
+        // Back to the mod's settings in Windhawk: drop every in-menu choice
+        // and let the next menu load afresh.
+        g_dropOverrides = true;
+        g_cfgDirty = true;
+        CloseWheel();
+    } else if (id >= ID_ACT_LOADYES && id < ID_ACT_LOADYES + kProfileSlots) {
+        LoadProfile(id - ID_ACT_LOADYES);
+    } else if (id >= ID_ACT_DELYES && id < ID_ACT_DELYES + kProfileSlots) {
+        DeleteProfile(id - ID_ACT_DELYES);
+    } else {
+        return false;
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -2377,7 +2551,6 @@ static void RunCustom(const std::wstring& command) {
 // ---------------------------------------------------------------------------
 
 static void ClampPosition();
-static void GoBack(bool suppressPeek = true);
 static void ActivateIndex(int idx);
 
 static void Touch() {
@@ -2418,7 +2591,7 @@ static void UpdateExtent() {
         top = std::min(top, (0.0 - lvl.view) * rowH - rowH * 0.5);
         bottom = std::max(bottom, (double(n - 1) - lvl.view) * rowH + rowH * 0.5);
     }
-    if (g.peek.on && cfg.menuMode == 1) {
+    if (g.peek.on && cfg.menuMode != 0) {
         const Level& lvl = g.peek.lvl;
         const int n = int(lvl.items.size());
         top = std::min(top, (0.0 - lvl.view) * rowH - rowH * 0.5);
@@ -2538,7 +2711,7 @@ static bool OverLevelBand(const Level& lvl, POINT p) {
 
 // Submenus on hover, as a peek (see Wheel::peek). Runs every frame.
 static void PeekSubmenus(POINT p, double now) {
-    const bool want = cfg.hoverSubs && cfg.menuMode == 1 && !g.stack.empty() &&
+    const bool want = cfg.hoverSubs && cfg.menuMode != 0 && !g.stack.empty() &&
                       !g.dragging && !g.closing;
     const size_t top = g.stack.empty() ? 0 : g.stack.size() - 1;
 
@@ -2556,6 +2729,7 @@ static void PeekSubmenus(POINT p, double now) {
         const bool back =
             g.childLeftParent &&
             (overParent || (g.childByHover && !g.childEntered &&
+                            g.childOutward &&
                             OutwardProgress(p) < parent.rimPx));
         if (back) {
             GoBack(false);
@@ -2621,13 +2795,15 @@ static void PeekSubmenus(POINT p, double now) {
     // rim: in the gap, or on the peek itself.
     if (g.pressed) return;
     const bool entered = OverLevelBand(g.peek.lvl, p);
+    const bool outward = g.peek.lvl.innerPx > g.stack[top].innerPx;
     const double prog = OutwardProgress(p);
     if (double(g.side) * (p.x - g.center.x) > 0.0 &&
-        (entered || prog > g.stack[top].rimPx)) {
+        (entered || (outward && prog > g.stack[top].rimPx))) {
         ActivateIndex(from);
         g.childByHover = true;
         g.childEntered = entered;
         g.childLeftParent = true;
+        g.childOutward = outward;
         g.childStartProg = prog;
     }
 }
@@ -2656,6 +2832,7 @@ static void BeginDrag(int idx) {
         lvl.items[size_t(idx)].id == ID_BACK ||
         lvl.items[size_t(idx)].id == ID_INFO ||
         lvl.items[size_t(idx)].id == ID_OPT_SETTING ||
+        lvl.items[size_t(idx)].id >= ID_ACT_SAVE ||
         lvl.items[size_t(idx)].radio)  // these stay put
         return;
     g.dragItem = lvl.items[size_t(idx)];
@@ -3014,7 +3191,7 @@ static void ActivateIndex(int idx) {
         // With submenus on hover nothing moves: the parent stays where it
         // is and the child sits where its peek was. Otherwise the parent
         // rests on the entry we came through.
-        const bool keep = cfg.hoverSubs && cfg.menuMode == 1;
+        const bool keep = cfg.hoverSubs && cfg.menuMode != 0;
         lvl.savedRot = keep ? g.rot : double(idx);
         lvl.fromIdx = idx;
         lvl.src = srcItem ? &srcItem->sub : nullptr;
@@ -3056,6 +3233,7 @@ static void ActivateIndex(int idx) {
         CloseWheel();
         return;
     }
+    if (it.id >= ID_ACT_SAVE && RunConfigAction(it.id)) return;
     if (it.id >= ID_OPT_BASE) {
         ApplyOption(it.id);
         return;
@@ -3590,6 +3768,9 @@ static void LoadConfig() {
         if (ci.name.empty()) break;
         if (!ci.command.empty()) cfg.customItems.push_back(ci);
     }
+    cfg.profileNames.clear();
+    for (int i = 0; i < kProfileSlots; i++)
+        cfg.profileNames.push_back(StrSetting(L"profileNames[%d]", i));
     cfg.copyNames = Split(ToLower(StrSetting(L"copyNames")), L';');
     cfg.pasteNames = Split(ToLower(StrSetting(L"pasteNames")), L';');
     cfg.neverPreselect = Split(ToLower(StrSetting(L"neverPreselect")), L';');
@@ -3604,8 +3785,8 @@ static void LoadConfig() {
         const int v = Wh_GetIntValue(key.c_str(), INT_MIN);
         if (v != INT_MIN) st.set(float(v) / 100.0f);
     }
-    // Submenus on hover need the parent on show and in place.
-    if (cfg.hoverSubs) cfg.menuMode = 1;
+    // Submenus on hover need the parent on show.
+    if (cfg.hoverSubs && cfg.menuMode == 0) cfg.menuMode = 1;
 }
 
 // ---------------------------------------------------------------------------
