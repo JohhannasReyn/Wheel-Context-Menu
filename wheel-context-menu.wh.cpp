@@ -2437,21 +2437,26 @@ static void HoverSubmenus(POINT p, double now) {
     const size_t top = g.stack.size() - 1;
     size_t depth = top;
     int idx = HitTestLevel(top, p);
+    // What the dwell is keyed on: the entry itself on the active level; on
+    // the parent just "over the parent", so moving along it towards nothing
+    // in particular still closes the submenu once the delay has passed.
+    int key = idx;
     if (idx >= 0) {
         const Item& it = g.stack[top].items[size_t(idx)];
-        if (it.sub.empty() || it.disabled || it.id == ID_BACK) idx = -1;
+        if (it.sub.empty() || it.disabled || it.id == ID_BACK) key = idx = -1;
     } else if (top > 0 && RingVisible(top - 1)) {
         depth = top - 1;
         idx = HitTestLevel(depth, p);
         // The entry the open submenu hangs off keeps it open.
         if (idx >= 0 && idx == int(std::llround(g.stack[top].savedRot)))
             idx = -1;
+        key = idx >= 0 ? -2 : -1;
     }
-    if (idx < 0) {
+    if (key == -1) {
         g.hoverIdx = -1;
-    } else if (g.hoverIdx != idx || g.hoverDepth != depth) {
+    } else if (g.hoverIdx != key || g.hoverDepth != depth) {
         g.hoverDepth = depth;
-        g.hoverIdx = idx;
+        g.hoverIdx = key;
         g.hoverSince = now;
     } else if (now - g.hoverSince >= cfg.hoverDelaySec) {
         g.hoverIdx = -1;
@@ -2460,11 +2465,10 @@ static void HoverSubmenus(POINT p, double now) {
         if (depth == top) {
             ActivateIndex(idx);
         } else {
-            // Moving to a sibling: close the open submenu and, if the
-            // sibling has one, open it in the same step rather than after
-            // a second dwell.
+            // Over the parent: close the open submenu and, if the entry the
+            // cursor is on has one, open it in the same step.
             GoBack();
-            if (g.stack.size() == depth + 1 && idx < ItemCount()) {
+            if (g.stack.size() == depth + 1 && idx >= 0 && idx < ItemCount()) {
                 const Item& it = g.stack.back().items[size_t(idx)];
                 if (!it.sub.empty() && !it.disabled) ActivateIndex(idx);
             }
