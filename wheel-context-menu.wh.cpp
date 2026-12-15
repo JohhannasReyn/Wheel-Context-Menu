@@ -26,14 +26,14 @@ fade out toward the top and bottom of the arc.
 - Scroll inside the wheel to step one item. Scroll outside it to dismiss.
 - Optional "Tilt to spin": move above or below the centre band to spin the
   wheel, faster the further you go.
-- Click a label to choose it. A click on empty space inside the wheel
-  chooses the highlighted item by default; that can be changed to do
-  nothing, close the menu, or go back out of a submenu. Click outside to
-  dismiss.
+- Click a label to choose it. A click on empty space inside the wheel goes
+  back out of a submenu, or closes the menu at the top level; it can be
+  set to choose the highlighted item, do nothing, or close the menu
+  instead. Click outside to dismiss.
 - Press and pull a label to rearrange. The order is remembered for that menu.
 - Right-click inside the wheel for the standard menu.
-- Optional "Expand submenus on hover": the highlighted entry's submenu
-  opens at once, whether you scrolled to the entry or pointed at it, and
+- "Expand submenus on hover" (on by default): the highlighted entry's
+  submenu opens at once, whether you scrolled to the entry or pointed at it, and
   closes as the highlight moves on. The scroll wheel and keyboard stay on
   the menu you are in, so you can scroll straight past entries with
   submenus. To work in the submenu, move the cursor out towards it or into
@@ -41,7 +41,8 @@ fade out toward the top and bottom of the arc.
   While this is on, the parent menu stays on show (Stack outward or
   Alternate; not Replace), so the menu under the cursor never changes or
   moves while you point at it. The opening animation (fade, grow, fan or
-  none) and its length can be chosen.
+  none) and its length can be chosen. A submenu that hasn't been opened
+  yet appears once the highlight rests on its entry for a moment.
 
 **Keyboard**
 - Type a name to jump to it. Up / Down step, Left / Right jump to the ends.
@@ -51,13 +52,19 @@ fade out toward the top and bottom of the arc.
 feature: "List" is a regular box, "Sliding list" is the wheel straightened
 into a column.
 
-**Last choice note** (off by default) shows what you last chose from a
-wheel, and how long ago, as a greyed entry at the top or bottom of the list
-or in the centre of the wheel. Handy after an accidental click.
+**Last choice note** (in the centre of the wheel by default) shows what you
+last chose from a wheel, and how long ago. It can also go at the top or
+bottom of the list, or be turned off. Handy after an accidental click.
 
 **Menu options** (last entry in the menu) changes most settings on the
-spot. A change made there holds until you next change the mod's settings in
-Windhawk, which then take over again.
+spot. A change made there holds until you change that same setting in
+Windhawk, which then takes over again.
+
+**Manage configs**, at the end of Menu options, saves the current choices
+as a profile, loads one, or deletes one. Load also offers **Restore
+defaults** (the mod's shipped settings) and **Use Windhawk settings**
+(drops every choice made in the menu). Each of these asks "Are you sure?"
+first. Saved profiles are named in the mod's settings.
 
 ## Windows 11
 
@@ -172,10 +179,10 @@ takes the menu, so use one at a time.
 - tiltSpeed: 18
   $name: Tilt speed
   $description: Items per second at full tilt.
-- tiltCurve: 200
+- tiltCurve: 140
   $name: Tilt response
   $description: 100 is linear. Higher values are gentler near the band and steeper far from it.
-- deadBand: 110
+- deadBand: 75
   $name: Dead band
   $description: Half-height of the centre band, in tenths of a degree.
 - itemSpacing: 12
@@ -324,9 +331,9 @@ struct Config {
 
     // Navigation.
     float stepDeg = 12.0f;       // angle between adjacent items
-    float deadBandDeg = 11.0f;   // band lines sit at 3:00 +/- this
+    float deadBandDeg = 7.5f;    // band lines sit at 3:00 +/- this
     float maxSpeed = 18.0f;      // items per second at full tilt
-    float expo = 2.0f;           // tilt response curve; 1 = linear
+    float expo = 1.4f;           // tilt response curve; 1 = linear
     float tiltRange = 0.55f;     // fraction of the radius where tilt maxes out
     float wheelHoldPx = 14.0f;   // mouse travel that hands control back to tilt
     float snapRate = 16.0f;      // detent easing; higher = snappier
@@ -420,13 +427,12 @@ enum : int {
     // defaults". A question entry lists "Are you sure?", No and Yes.
     ID_ACT_SAVE = 20000,
     ID_ACT_NO = 20001,
-    ID_ACT_LOADQ = 20100,    // + slot: asks
     ID_ACT_LOADYES = 20200,  // + slot: does it
-    ID_ACT_DELQ = 20300,
     ID_ACT_DELYES = 20400,
 };
 constexpr int kProfileSlots = 12;
 constexpr int kDefaultsSlot = 31;
+constexpr int kWindhawkSlot = 30;
 
 // A menu item's icon, copied out of the menu: premultiplied BGRA, top-down.
 struct IconData {
@@ -511,6 +517,7 @@ struct Wheel {
     double extBottom = 0.0;  // above and below the centre line, px
     float scale = 1.0f;
     int size = 0;            // drawing space is size x size px, cursor centred
+    int sizeFloor = 0;       // `size` never drops below this while open
     float dpiScale = 1.0f;   // the monitor's scale; `scale` adds the text size
     int surfX0 = 0;          // the window shows columns surfX0..surfX0+surfW
     int surfW = 0;           // of it (all of it for the wheel)
@@ -551,7 +558,6 @@ struct Wheel {
         Level lvl;
         int from = -1;          // the entry it hangs off (on the top level)
         double t0 = 0.0;        // when it appeared, for the animation
-        double startProg = 0.0; // the cursor's outward progress then
     } peek;
     // A submenu that took the focus by cursor movement: how it did, so the
     // matching movement hands the focus back.
@@ -559,10 +565,13 @@ struct Wheel {
     bool childEntered = false;  // the cursor has been inside it
     bool childLeftParent = false; // the cursor has been off the parent ring
     bool childOutward = true;   // it sits outside its parent (not Alternate's inner ring)
-    double childStartProg = 0.0;
     // After Back, that entry's submenu stays closed until the highlight
     // has left it and come back.
     int peekSuppress = -1;
+    // A submenu not read yet is read only once the highlight has rested on
+    // its entry, since reading it runs the owner's code (WM_INITMENUPOPUP).
+    int peekWait = -1;
+    double peekWaitSince = 0.0;
     // A submenu taken over without moving anything may sit with its list
     // position outside 0..N-1; the first scroll step brings it back.
     bool rotFree = false;
@@ -627,7 +636,10 @@ static bool g_classRegistered = false;
 static std::atomic<bool> g_busy{false};
 static std::atomic<bool> g_unloading{false};
 static std::atomic<bool> g_cfgDirty{true};
-static std::atomic<bool> g_dropOverrides{false};
+static std::atomic<bool> g_dropOverrides{false};    // drop them all
+static std::atomic<bool> g_settingsChanged{false};  // drop the changed ones
+// The Windhawk values of the in-menu options when last loaded.
+static std::vector<float> g_baseSnap;
 
 static const double kPi = 3.14159265358979323846;
 
@@ -913,7 +925,6 @@ static bool EnsureBackground() {
     if (cfg.innerOutline) radii.push_back(cfg.hubRadius * g.scale);
     for (size_t d = 0; d < g.stack.size(); d++)
         if (RingVisible(d)) radii.push_back(g.stack[d].rimPx);
-    if (g.peek.on && cfg.menuMode != 0) radii.push_back(g.peek.lvl.rimPx);
     if (g.bg && g.bgSize == g.size && g.bgSide == g.side &&
         g.bgRadii == radii)
         return true;
@@ -1140,7 +1151,10 @@ static void LayoutLevel() {
         if (screen > 0) reach = std::min(reach, screen);
         need = std::max(need, reach);
     }
-    g.size = int(std::ceil(need)) * 2;
+    // While a menu is open the window only grows, so a peek coming and
+    // going doesn't reallocate the surface and redraw the outlines.
+    g.size = std::max(int(std::ceil(need)) * 2, g.sizeFloor);
+    g.sizeFloor = g.size;
 }
 
 static bool EnsureResources() {
@@ -1532,6 +1546,35 @@ static void Render() {
         } else if (cfg.expandAnim == 2) {
             anim.step = std::max(0.05f, anim.step * e);
             dim *= 0.3f + 0.7f * e;
+        }
+        // Its rim, drawn here rather than in the outline bitmap so the
+        // bitmap isn't rebuilt each time the peek changes: the same line
+        // and halo, fading around the clock.
+        if (shape == 0 && anim.rimPx > 0.0f) {
+            setT(identity);
+            const float R = anim.rimPx;
+            const float k = cfg.expandAnim == 0 ? e : 1.0f;
+            const D2D1_COLOR_F lc = Color(cfg.outlineColor);
+            const D2D1_COLOR_F hc = Color(cfg.haloColor);
+            const float w = cfg.outlineWidth * s;
+            for (int pass = 0; pass < 2; pass++) {
+                g.brush->SetColor(pass == 0 ? &hc : &lc);
+                for (float a = 0.0f; a < 180.0f; a += 2.0f) {
+                    const float mid = a + 1.0f;
+                    const float op = Profile(mid) * k *
+                                     (pass == 0 ? cfg.outlineShadow : 1.0f);
+                    if (op <= 0.01f) continue;
+                    g.brush->SetOpacity(op);
+                    const float a0 = a * float(kPi) / 180.0f;
+                    const float a1 = (a + 2.0f) * float(kPi) / 180.0f;
+                    const D2D1_POINT_2F p0 = D2D1::Point2F(
+                        c + side * R * std::sin(a0), c - R * std::cos(a0));
+                    const D2D1_POINT_2F p1 = D2D1::Point2F(
+                        c + side * R * std::sin(a1), c - R * std::cos(a1));
+                    g.rt->DrawLine(p0, p1, g.brush,
+                                   pass == 0 ? w + 3.0f : w, nullptr);
+                }
+            }
         }
         drawLevel(anim, PeekRef(), -1, false, dim);
     }
@@ -2033,9 +2076,9 @@ static const std::vector<Setting>& Settings() {
          {{L"Plain", 0}, {L"Windows accent", 1}}},
         {L"Submenus", L"opt_Submenus",
          [] { return float(cfg.menuMode); },
-         [](float x) {
-             cfg.menuMode = (cfg.hoverSubs && int(x) == 0) ? 1 : int(x);
-         },
+         // Replace is greyed while hover is on; LoadConfig and the loaders
+         // settle the combination once every value is in.
+         [](float x) { cfg.menuMode = int(x); },
          {{L"Replace the wheel", 0}, {L"Stack outward", 1},
           {L"Alternate", 2}}},
         {L"Hover submenus", L"opt_Hoversubmenus",
@@ -2082,7 +2125,6 @@ static bool IsSetting(const Setting& st, const wchar_t* key) {
     return std::wcscmp(st.key, key) == 0;
 }
 
-// The whole options subtree, reflecting cfg as it stands right now.
 // Saved configs live in the mod's storage as "cfg<slot>.<option key>".
 static std::wstring ProfileKey(int slot, const wchar_t* key) {
     return L"cfg" + std::to_wstring(slot) + L"." + key;
@@ -2096,6 +2138,7 @@ static std::wstring ProfileName(int slot) {
     return L"Profile " + std::to_wstring(slot + 1);
 }
 
+// The whole options subtree, reflecting cfg as it stands right now.
 static Item BuildOptionsItem() {
     Item root;
     root.text = L"Menu options";
@@ -2150,19 +2193,28 @@ static Item BuildOptionsItem() {
         q.text = text;
         q.id = ID_OPT_SETTING;
         Item ask = MI(L"Are you sure?", ID_INFO);
+        ask.disabled = true;
         q.sub.push_back(std::move(ask));
         q.sub.push_back(MI(L"No", ID_ACT_NO));
         q.sub.push_back(MI(L"Yes", yesId));
         return q;
     };
+    bool used[kProfileSlots];
+    bool full = true;
+    for (int i = 0; i < kProfileSlots; i++) {
+        used[i] = ProfileUsed(i);
+        if (!used[i]) full = false;
+    }
     Item manage = MI(L"Manage configs", ID_OPT_SETTING, true);
     Item save = MI(L"Save config", ID_ACT_SAVE);
     Item load = MI(L"Load config", ID_OPT_SETTING);
     Item del = MI(L"Delete config", ID_OPT_SETTING);
     load.sub.push_back(
         question(L"Restore defaults", ID_ACT_LOADYES + kDefaultsSlot));
+    load.sub.push_back(
+        question(L"Use Windhawk settings", ID_ACT_LOADYES + kWindhawkSlot));
     for (int i = 0; i < kProfileSlots; i++) {
-        if (!ProfileUsed(i)) continue;
+        if (!used[i]) continue;
         load.sub.push_back(question(ProfileName(i), ID_ACT_LOADYES + i));
         del.sub.push_back(question(ProfileName(i), ID_ACT_DELYES + i));
     }
@@ -2170,9 +2222,6 @@ static Item BuildOptionsItem() {
         del.disabled = true;
         del.why = L"No saved configs yet";
     }
-    bool full = true;
-    for (int i = 0; i < kProfileSlots; i++)
-        if (!ProfileUsed(i)) full = false;
     if (full) {
         save.disabled = true;
         save.why = L"All 12 slots are used; delete a config first";
@@ -2292,7 +2341,13 @@ static void ReturnToOptions(int entryId) {
 }
 
 static void SaveProfile() {
+    // Prefer a free slot with no name set, so a deleted config's name isn't
+    // inherited by the next one saved.
     int slot = -1;
+    for (int i = 0; i < kProfileSlots && slot < 0; i++)
+        if (!ProfileUsed(i) &&
+            (i >= int(cfg.profileNames.size()) || cfg.profileNames[size_t(i)].empty()))
+            slot = i;
     for (int i = 0; i < kProfileSlots && slot < 0; i++)
         if (!ProfileUsed(i)) slot = i;
     if (slot < 0) return;  // all slots taken (Save is greyed then)
@@ -2303,13 +2358,38 @@ static void SaveProfile() {
     ReturnToOptions(ID_ACT_SAVE);
 }
 
-static void LoadProfile(int slot) {
-    for (const Setting& st : Settings()) {
-        const int v = Wh_GetIntValue(ProfileKey(slot, st.key).c_str(), INT_MIN);
-        if (v == INT_MIN) continue;
-        st.set(float(v) / 100.0f);
-        Wh_SetIntValue(st.key, v);  // becomes the override, as a choice would
+// Applies stored values (x100) as in-menu choices; INT_MIN skips one.
+static void ApplyValues(const std::vector<int>& vals) {
+    const std::vector<Setting>& all = Settings();
+    for (size_t k = 0; k < all.size() && k < vals.size(); k++) {
+        if (vals[k] == INT_MIN) continue;
+        all[k].set(float(vals[k]) / 100.0f);
+        Wh_SetIntValue(all[k].key, vals[k]);  // becomes the override
     }
+}
+
+static void LoadProfile(int slot) {
+    std::vector<int> vals;
+    for (const Setting& st : Settings())
+        vals.push_back(Wh_GetIntValue(ProfileKey(slot, st.key).c_str(), INT_MIN));
+    ApplyValues(vals);
+    if (cfg.hoverSubs && cfg.menuMode == 0) cfg.menuMode = 1;
+    g.scale = g.dpiScale * cfg.textScale;
+    g.side = cfg.preferLeft ? -1 : 1;
+    ApplyTheme();
+    ReturnToOptions(2);  // the Load entry
+}
+
+// The mod's shipped defaults, as in-menu choices. Config's initial values
+// match the defaults in the settings block.
+static void RestoreDefaults() {
+    const Config saved = cfg;
+    cfg = Config();
+    std::vector<int> vals;
+    for (const Setting& st : Settings())
+        vals.push_back(int(std::lround(st.get() * 100.0f)));
+    cfg = saved;
+    ApplyValues(vals);
     if (cfg.hoverSubs && cfg.menuMode == 0) cfg.menuMode = 1;
     g.scale = g.dpiScale * cfg.textScale;
     g.side = cfg.preferLeft ? -1 : 1;
@@ -2331,6 +2411,8 @@ static bool RunConfigAction(int id) {
     } else if (id == ID_ACT_NO) {
         GoBack();
     } else if (id == ID_ACT_LOADYES + kDefaultsSlot) {
+        RestoreDefaults();
+    } else if (id == ID_ACT_LOADYES + kWindhawkSlot) {
         // Back to the mod's settings in Windhawk: drop every in-menu choice
         // and let the next menu load afresh.
         g_dropOverrides = true;
@@ -2730,6 +2812,10 @@ static bool OverLevelBand(const Level& lvl, POINT p) {
     return prog >= lvl.innerPx - pad && prog <= lvl.rimPx;
 }
 
+// How long the highlight rests on an entry before a submenu that has not
+// been read yet is read and shown. Submenus already read show at once.
+constexpr double kFirstLoadRestSec = 0.15;
+
 // Submenus on hover, as a peek (see Wheel::peek). Runs every frame.
 static void PeekSubmenus(POINT p, double now) {
     const bool want = cfg.hoverSubs && cfg.menuMode != 0 && !g.stack.empty() &&
@@ -2795,6 +2881,24 @@ static void PeekSubmenus(POINT p, double now) {
         const Item it = g.stack[top].items[size_t(from)];
         std::vector<Item>* parentSrc = g.stack[top].src;
         Item* srcItem = parentSrc ? FindSame(*parentSrc, it) : nullptr;
+        if (srcItem && srcItem->lazy) {
+            // Not read yet: wait until the highlight rests, so scrolling
+            // past "Send to" and the like doesn't stall on them.
+            if (g.peekWait != from) {
+                g.peekWait = from;
+                g.peekWaitSince = now;
+            }
+            if (now - g.peekWaitSince < kFirstLoadRestSec) {
+                if (g.peek.on) {
+                    g.peek.on = false;
+                    g.peek.lvl = Level();
+                    LayoutLevel();
+                    g.forceRender = true;
+                }
+                return;
+            }
+        }
+        g.peekWait = -1;
         if (srcItem) LoadSubmenu(*srcItem);
         Level lvl;
         lvl.savedRot = double(from);
@@ -2808,7 +2912,6 @@ static void PeekSubmenus(POINT p, double now) {
         g.peek.on = true;
         g.peek.from = from;
         g.peek.t0 = now;
-        g.peek.startProg = OutwardProgress(p);
         LayoutLevel();
         g.forceRender = true;
     }
@@ -2828,7 +2931,6 @@ static void PeekSubmenus(POINT p, double now) {
         g.childEntered = entered;
         g.childLeftParent = true;
         g.childOutward = outward;
-        g.childStartProg = prog;
     }
 }
 
@@ -3107,6 +3209,8 @@ static void OpenWheel(POINT pt) {
     g.dragging = false;
     g.typed.clear();
     g.stack.clear();
+    g.sizeFloor = 0;
+    g.peekWait = -1;
     g.peek.on = false;
     g.peek.lvl = Level();
     g.childByHover = false;
@@ -3192,7 +3296,7 @@ static void ActivateIndex(int idx) {
     Touch();
     if (idx < 0 || idx >= ItemCount()) return;
     const Item it = g.stack.back().items[size_t(idx)];
-    if (it.disabled) return;
+    if (it.disabled || it.id == ID_INFO) return;
     if (it.id == ID_BACK) {
         GoBack();
         return;
@@ -3228,7 +3332,13 @@ static void ActivateIndex(int idx) {
         LayoutLevel();
         g.rot = g.target = 1.0;  // first real entry
         g.rotFree = false;
-        if (keep && cfg.shape != 1 && g.stack.size() >= 2) {
+        // A question ("Are you sure?") opens on No, so Enter is safe there.
+        int noAt = -1;
+        for (size_t i = 0; i < g.stack.back().items.size(); i++)
+            if (g.stack.back().items[i].id == ID_ACT_NO) noAt = int(i);
+        if (noAt >= 0) {
+            g.rot = g.target = double(noAt);
+        } else if (keep && cfg.shape != 1 && g.stack.size() >= 2) {
             const size_t t = g.stack.size() - 1;
             const double ref =
                 ChildRef(g.stack[t - 1], g.stack[t].savedRot, g.stack[t], idx);
@@ -3799,16 +3909,26 @@ static void LoadConfig() {
     cfg.pasteNames = Split(ToLower(StrSetting(L"pasteNames")), L';');
     cfg.neverPreselect = Split(ToLower(StrSetting(L"neverPreselect")), L';');
 
-    const bool drop = g_dropOverrides.exchange(false);
-    for (const Setting& st : Settings()) {
-        const std::wstring key = st.key;
-        if (drop) {
+    // An in-menu choice holds until that same setting is changed in
+    // Windhawk (or all are dropped), so naming a saved config, say,
+    // doesn't throw the choices away.
+    const std::vector<Setting>& all = Settings();
+    std::vector<float> base;
+    for (const Setting& st : all) base.push_back(st.get());
+    const bool dropAll = g_dropOverrides.exchange(false);
+    const bool changed = g_settingsChanged.exchange(false);
+    for (size_t k = 0; k < all.size(); k++) {
+        const std::wstring key = all[k].key;
+        const bool touched = changed && k < g_baseSnap.size() &&
+                             std::fabs(g_baseSnap[k] - base[k]) > 1e-4f;
+        if (dropAll || touched) {
             Wh_DeleteValue(key.c_str());
             continue;
         }
         const int v = Wh_GetIntValue(key.c_str(), INT_MIN);
-        if (v != INT_MIN) st.set(float(v) / 100.0f);
+        if (v != INT_MIN) all[k].set(float(v) / 100.0f);
     }
+    g_baseSnap = base;
     // Submenus on hover need the parent on show.
     if (cfg.hoverSubs && cfg.menuMode == 0) cfg.menuMode = 1;
 }
@@ -4190,9 +4310,9 @@ BOOL Wh_ModInit() {
 
 void Wh_ModSettingsChanged() {
     Wh_Log(L"Settings changed");
-    // Picked up by the next wheel, on its own thread. Windhawk's values
-    // replace anything chosen in "Menu options".
-    g_dropOverrides = true;
+    // Picked up by the next wheel, on its own thread. A setting changed in
+    // Windhawk replaces what was chosen for it in "Menu options".
+    g_settingsChanged = true;
     g_cfgDirty = true;
 }
 

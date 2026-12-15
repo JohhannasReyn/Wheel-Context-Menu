@@ -34,7 +34,7 @@ It needs Windows 10 or 11 and targets `explorer.exe` by default.
 | Move above or below the centre band | With "Tilt to spin" turned on, spins the wheel; further out is faster |
 | Scroll outside the wheel | Dismiss |
 | Click a label | Choose it |
-| Click on empty space inside the wheel | Choose the highlighted item (can be set to do nothing, close the menu, or go back out of a submenu) |
+| Click on empty space inside the wheel | Go back out of a submenu, or close the menu at the top level (can be set to choose the highlighted item, do nothing, or close the menu) |
 | Click outside the wheel | Dismiss |
 | Press and pull a label | Rearrange; the order is remembered for that menu |
 | Right-click inside the wheel | Open the standard menu |
@@ -64,15 +64,15 @@ Submenus can be shown three ways:
 
 Everything can be set on the mod's Settings tab in Windhawk. Most of it can
 also be changed on the spot from **Menu options**, the last entry in the
-menu. A choice made there holds until you next change the mod's settings in
-Windhawk, which then take over again.
+menu. A choice made there holds until you change that same setting in Windhawk,
+which then takes over again.
 
 Menu options also ends with **Manage configs**: **Save config**, **Load
-config** and **Delete config**. Save keeps the current choices as "Profile 1", "Profile 2" and so
-on (rename them in the mod's settings); Load lists them along with
-**Restore defaults**, which drops every in-menu choice and goes back to the
-mod's settings in Windhawk. Loading, restoring and deleting each ask "Are
-you sure?" first; anything but Yes is a No.
+config** and **Delete config**. Save keeps the current choices as "Profile
+1", "Profile 2" and so on (rename them in the mod's settings). Load lists
+them along with **Restore defaults** (the mod's shipped settings) and **Use
+Windhawk settings** (drops every choice made in the menu). Loading,
+restoring and deleting each ask "Are you sure?" first, opening on No.
 
 | Setting | What it does |
 |---|---|
@@ -81,7 +81,7 @@ you sure?" first; anything but Yes is a No.
 | Opens on | Item highlighted on open: first, last choice, or Paste after Cut/Copy |
 | Recent choices on top | Moves your last few choices to the top |
 | Submenus | Replace, stack outward, or alternate |
-| Expand submenus on hover | The highlighted entry's submenu opens at once; off by default. Keeps the parent menu on show (Stack outward or Alternate; not Replace), so the menu under the cursor never moves |
+| Expand submenus on hover | The highlighted entry's submenu opens at once; on by default. Keeps the parent menu on show (Stack outward or Alternate; not Replace), so the menu under the cursor never moves |
 | Submenu expansion time | How long the opening animation runs (50 to 450 ms from Menu options; any value in Windhawk) |
 | Submenu expansion animation | Fade in, grow out from the parent, fan out from the entry, or none |
 | Saved config names | Names for the configs saved from Menu options; blank shows as "Profile N" |
