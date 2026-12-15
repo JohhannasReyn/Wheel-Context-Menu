@@ -128,17 +128,17 @@ takes the menu, so use one at a time.
   - first: First item
   - last: Last choice
   - smart: Last choice, or Paste after Cut/Copy
-- recentOnTop: 0
+- recentOnTop: 3
   $name: Recent choices on top
   $description: How many recent choices to move to the top of the wheel. 0 turns this off.
-- submenus: replace
+- submenus: stack
   $name: Submenus
   $description: With "Expand submenus on hover" turned on, "Replace the wheel" is not available, since the parent menu has to stay on show; "Replace" then behaves as "Stack outward".
   $options:
   - replace: Replace the wheel
   - stack: Stack outward as rings
   - alternate: Alternate between two rings
-- hoverSubmenus: false
+- hoverSubmenus: true
   $name: Expand submenus on hover
   $description: >-
     The highlighted entry's submenu opens at once, whether you scrolled or
@@ -157,25 +157,25 @@ takes the menu, so use one at a time.
   - grow: Grow out from the parent
   - fan: Fan out from the entry
   - none: None
-- theme: dark
+- theme: system
   $name: Theme
   $options:
   - dark: Dark
   - light: Light
   - system: Match Windows
-- accent: false
+- accent: true
   $name: Use the Windows accent color
   $description: Colors the outline and the highlight with your Windows accent color.
-- tilt: false
+- tilt: true
   $name: Tilt to spin
-  $description: Spin the wheel by moving the mouse above or below the centre band. Off by default, because the labels then move while you reach for them.
+  $description: Spin the wheel by moving the mouse above or below the centre band.
 - tiltSpeed: 18
   $name: Tilt speed
   $description: Items per second at full tilt.
-- tiltCurve: 140
+- tiltCurve: 200
   $name: Tilt response
   $description: 100 is linear. Higher values are gentler near the band and steeper far from it.
-- deadBand: 75
+- deadBand: 110
   $name: Dead band
   $description: Half-height of the centre band, in tenths of a degree.
 - itemSpacing: 12
@@ -206,7 +206,7 @@ takes the menu, so use one at a time.
 - highlightColor: ""
   $name: Highlight color
   $description: Hex color such as #3D7EFF. Leave empty to follow the theme or accent.
-- emptyClick: choose
+- emptyClick: back
   $name: Click on empty space
   $description: What a click inside the wheel does when it is not on a label, for example at the centre where the wheel opened. Choosing the highlighted item makes "right-click, click" repeat your last choice.
   $options:
@@ -214,7 +214,7 @@ takes the menu, so use one at a time.
   - nothing: Do nothing
   - close: Close the menu
   - back: Go back to the previous menu, or close it from the first one
-- showLast: none
+- showLast: center
   $name: Show the last choice
   $description: Shows a greyed, non-selectable note of the last item chosen from a wheel and how long ago, so an accidental click can be identified at a glance. Choices made in the standard menu are not recorded.
   $options:
@@ -324,24 +324,24 @@ struct Config {
 
     // Navigation.
     float stepDeg = 12.0f;       // angle between adjacent items
-    float deadBandDeg = 7.5f;    // band lines sit at 3:00 +/- this (2:45, 3:15)
+    float deadBandDeg = 11.0f;   // band lines sit at 3:00 +/- this
     float maxSpeed = 18.0f;      // items per second at full tilt
-    float expo = 1.4f;           // tilt response curve; 1 = linear
+    float expo = 2.0f;           // tilt response curve; 1 = linear
     float tiltRange = 0.55f;     // fraction of the radius where tilt maxes out
     float wheelHoldPx = 14.0f;   // mouse travel that hands control back to tilt
     float snapRate = 16.0f;      // detent easing; higher = snappier
-    bool tilt = false;
+    bool tilt = true;
     bool wrap = false;           // off: stop at the first and last item
     bool guides = false;         // draw the dead-band lines
 
     // Look. ApplyTheme() turns these into the colours above.
-    int theme = 0;               // 0 dark, 1 light, 2 follow Windows
-    bool accentOutline = false;  // outline in the Windows accent colour
+    int theme = 2;               // 0 dark, 1 light, 2 follow Windows
+    bool accentOutline = true;   // outline in the Windows accent colour
 
     // Submenus: 0 replace the wheel's contents, 1 stack outward as rings,
     // 2 alternate between an inner and an outer ring.
-    int menuMode = 0;
-    bool hoverSubs = false;      // the highlighted entry's submenu peeks open
+    int menuMode = 1;
+    bool hoverSubs = true;       // the highlighted entry's submenu peeks open
     float expandSec = 0.10f;     // how long the peek's opening animation runs
     int expandAnim = 0;          // 0 fade, 1 grow, 2 fan, 3 none
     float ringGap = 16.0f;       // rim of one ring to the labels of the next
@@ -351,13 +351,13 @@ struct Config {
     // A click inside the menu that is not on a label: 0 chooses the
     // highlighted item, 1 does nothing, 2 closes the menu, 3 goes back out of
     // a submenu.
-    int emptyClick = 0;
+    int emptyClick = 3;
 
     std::vector<std::wstring> profileNames;  // for the saved config slots
 
     // A greyed note of the last choice: 0 off, 1 top of the list, 2 bottom
     // of the list, 3 centre of the wheel.
-    int lastNote = 0;
+    int lastNote = 3;
 
     // Shape: 0 the wheel, 1 a regular list in a box (the list stays put and
     // the highlight moves), 2 a sliding list (the wheel straightened out: the
@@ -381,7 +381,7 @@ struct Config {
     // Memory.
     int preselect = 2;           // 0 first item, 1 last choice,
                                  // 2 last choice + follow-ups (Copy -> Paste)
-    int mruCount = 0;            // recent choices hoisted to the top; 0 = off
+    int mruCount = 3;            // recent choices hoisted to the top; 0 = off
 
     // Lifetime. The timeout counts from the last interaction, not from open.
     float idleTimeoutSec = 60.0f;
@@ -2155,7 +2155,8 @@ static Item BuildOptionsItem() {
         q.sub.push_back(MI(L"Yes", yesId));
         return q;
     };
-    Item save = MI(L"Save config", ID_ACT_SAVE, true);
+    Item manage = MI(L"Manage configs", ID_OPT_SETTING, true);
+    Item save = MI(L"Save config", ID_ACT_SAVE);
     Item load = MI(L"Load config", ID_OPT_SETTING);
     Item del = MI(L"Delete config", ID_OPT_SETTING);
     load.sub.push_back(
@@ -2169,9 +2170,17 @@ static Item BuildOptionsItem() {
         del.disabled = true;
         del.why = L"No saved configs yet";
     }
-    root.sub.push_back(std::move(save));
-    root.sub.push_back(std::move(load));
-    root.sub.push_back(std::move(del));
+    bool full = true;
+    for (int i = 0; i < kProfileSlots; i++)
+        if (!ProfileUsed(i)) full = false;
+    if (full) {
+        save.disabled = true;
+        save.why = L"All 12 slots are used; delete a config first";
+    }
+    manage.sub.push_back(std::move(save));
+    manage.sub.push_back(std::move(load));
+    manage.sub.push_back(std::move(del));
+    root.sub.push_back(std::move(manage));
     return root;
 }
 
@@ -2241,25 +2250,40 @@ static void ClampPosition();
 static void UpdateExtent();
 static void GoBack(bool suppressPeek = true);
 
-// Back to the options level after a config action, with the model rebuilt.
+// Back to the "Manage configs" level after a config action, with the model
+// rebuilt: [top level, settings, manage].
 static void ReturnToOptions(int entryId) {
     Item* opt = RefreshOptionsItem();
-    if (!opt || g.stack.size() < 2) return;
-    g.stack.resize(2);
+    if (!opt || g.stack.size() < 3) return;
+    g.stack.resize(3);
     const Item back = MI(L"\x2039 Back", ID_BACK);
     Level& settings = g.stack[1];
     settings.src = &opt->sub;
     settings.items.assign(1, back);
     settings.items.insert(settings.items.end(), opt->sub.begin(), opt->sub.end());
     settings.widths.clear();
+    Item* manageItem = nullptr;
+    for (Item& it : opt->sub)
+        if (it.text == L"Manage configs") manageItem = &it;
+    if (!manageItem) return;
+    Level& manage = g.stack[2];
+    manage.src = &manageItem->sub;
+    manage.items.assign(1, back);
+    manage.items.insert(manage.items.end(), manageItem->sub.begin(),
+                        manageItem->sub.end());
+    manage.widths.clear();
     g.peek.on = false;
     g.peek.lvl = Level();
     g.rotFree = false;
     g.typed.clear();
     LayoutLevel();
+    // `entryId` is an item id, or a small number for a position (Back is 0).
     double at = 1.0;
-    for (size_t i = 0; i < settings.items.size(); i++)
-        if (settings.items[i].id == entryId) at = double(i);
+    if (entryId >= 0 && entryId < int(manage.items.size()))
+        at = double(entryId);
+    else
+        for (size_t i = 0; i < manage.items.size(); i++)
+            if (manage.items[i].id == entryId) at = double(i);
     g.rot = g.target = at;
     ClampPosition();
     ResetListViews();
@@ -2271,7 +2295,7 @@ static void SaveProfile() {
     int slot = -1;
     for (int i = 0; i < kProfileSlots && slot < 0; i++)
         if (!ProfileUsed(i)) slot = i;
-    if (slot < 0) return;  // all slots taken; delete one first
+    if (slot < 0) return;  // all slots taken (Save is greyed then)
     for (const Setting& st : Settings())
         Wh_SetIntValue(ProfileKey(slot, st.key).c_str(),
                        int(std::lround(st.get() * 100.0f)));
@@ -2290,14 +2314,14 @@ static void LoadProfile(int slot) {
     g.scale = g.dpiScale * cfg.textScale;
     g.side = cfg.preferLeft ? -1 : 1;
     ApplyTheme();
-    ReturnToOptions(ID_OPT_SETTING);
+    ReturnToOptions(2);  // the Load entry
 }
 
 static void DeleteProfile(int slot) {
     for (const Setting& st : Settings())
         Wh_DeleteValue(ProfileKey(slot, st.key).c_str());
     Wh_DeleteValue(ProfileKey(slot, L"used").c_str());
-    ReturnToOptions(ID_OPT_SETTING);
+    ReturnToOptions(3);  // the Delete entry
 }
 
 // Config entries inside Menu options. Returns false for anything else.
@@ -2633,18 +2657,15 @@ static int HitTestIn(const Level& lvl, double ref, double step, POINT pt) {
         const double q = ref + dy / rowH;
         const long long k = std::llround(q);
         if (k < 0 || k >= (long long)lvl.items.size()) return -1;
-        const Item& it = lvl.items[size_t(k)];
         const double pad = cfg.pillPad * sc;
         double lo = lvl.innerPx - pad, hi = 0.0;
         if (cfg.shape == 1) {
             lo -= 4.0 * sc;
             hi = lvl.rimPx - (cfg.rimGap - 4.0) * sc;
         } else {
-            if (std::fabs(q - double(k)) * rowH >
-                cfg.pillHeight * sc * 0.5 + 2.0 * sc)
-                return -1;
-            hi = lvl.innerPx + lvl.widths[size_t(k)] +
-                 ExtraWidth(lvl, it, float(sc)) + pad;
+            // The nearest row anywhere on the column, so the highlight
+            // can't fall back to the centre line between two labels.
+            hi = lvl.rimPx;
         }
         return (dx >= lo && dx <= hi) ? int(k) : -1;
     }
@@ -2653,12 +2674,12 @@ static int HitTestIn(const Level& lvl, double ref, double step, POINT pt) {
     const long long k = std::llround(q);
     if (k < 0 || k >= (long long)lvl.items.size()) return -1;
     const double s = g.scale;
-    const double lateral = std::fabs(q - double(k)) * step * kPi / 180.0 * r;
-    if (lateral > cfg.pillHeight * s * 0.5 + 2.0 * s) return -1;
-    const Item& it = lvl.items[size_t(k)];
-    const double w = lvl.widths[size_t(k)] + ExtraWidth(lvl, it, float(s));
+    // The nearest entry anywhere on the ring band: the space between two
+    // labels, and the space past a short label, belong to the nearer one,
+    // so the highlight never skips back to the centre line as the cursor
+    // crosses them.
     const double r0 = lvl.innerPx, pad = cfg.pillPad * s;
-    if (r < r0 - pad || r > r0 + w + pad) return -1;
+    if (r < r0 - pad || r > lvl.rimPx) return -1;
     return int(k);
 }
 
@@ -2720,7 +2741,10 @@ static void PeekSubmenus(POINT p, double now) {
     // the parent entry doesn't bounce straight back). One that took the
     // focus by movement and was never entered also hands it back as soon
     // as the cursor is back inside the parent's rim.
-    if (want && top > 0 && !g.pressed) {
+    // (Not while the parent is off show, as in Alternate while a peek
+    // takes its ring: the cursor heading for the peek is then over where
+    // the parent would be.)
+    if (want && top > 0 && !g.pressed && RingVisible(top - 1)) {
         const Level& child = g.stack[top];
         const Level& parent = g.stack[top - 1];
         const bool overParent = OverLevelBand(parent, p);

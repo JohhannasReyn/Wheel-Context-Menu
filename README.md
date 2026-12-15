@@ -67,8 +67,8 @@ also be changed on the spot from **Menu options**, the last entry in the
 menu. A choice made there holds until you next change the mod's settings in
 Windhawk, which then take over again.
 
-Menu options also ends with **Save config**, **Load config** and **Delete
-config**. Save keeps the current choices as "Profile 1", "Profile 2" and so
+Menu options also ends with **Manage configs**: **Save config**, **Load
+config** and **Delete config**. Save keeps the current choices as "Profile 1", "Profile 2" and so
 on (rename them in the mod's settings); Load lists them along with
 **Restore defaults**, which drops every in-menu choice and goes back to the
 mod's settings in Windhawk. Loading, restoring and deleting each ask "Are
