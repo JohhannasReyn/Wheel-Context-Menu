@@ -61,10 +61,13 @@ spot. A change made there holds until you change that same setting in
 Windhawk, which then takes over again.
 
 **Manage configs**, at the end of Menu options, saves the current choices
-as a profile, loads one, or deletes one. Load also offers **Restore
+as a profile, loads one, renames one, or deletes one. Saving asks for a
+name: type it and press Enter (Esc keeps "Profile 1", "Profile 2" and so
+on); **Rename config** changes it later. Load also offers **Restore
 defaults** (the mod's shipped settings) and **Use Windhawk settings**
-(drops every choice made in the menu). Each of these asks "Are you sure?"
-first. Saved profiles are named in the mod's settings.
+(drops every choice made in the menu). Loading, restoring and deleting ask
+"Are you sure?" first. Configs live only in the menu, not on the mod's
+Settings tab, since that page can't list them.
 
 ## Windows 11
 
@@ -238,10 +241,6 @@ takes the menu, so use one at a time.
   - ""
   $name: Hidden items
   $description: Menu items to leave out of the wheel, by name. Use * as a wildcard, for example "Scan with*".
-- profileNames:
-  - ""
-  $name: Saved config names
-  $description: Names for the configs saved from Menu options, slot by slot. A blank name shows as "Profile 1", "Profile 2" and so on.
 - customItems:
   - - name: ""
       $name: Label
@@ -360,7 +359,6 @@ struct Config {
     // a submenu.
     int emptyClick = 3;
 
-    std::vector<std::wstring> profileNames;  // for the saved config slots
 
     // A greyed note of the last choice: 0 off, 1 top of the list, 2 bottom
     // of the list, 3 centre of the wheel.
@@ -429,6 +427,7 @@ enum : int {
     ID_ACT_NO = 20001,
     ID_ACT_LOADYES = 20200,  // + slot: does it
     ID_ACT_DELYES = 20400,
+    ID_ACT_RENAME = 20500,   // + slot
 };
 constexpr int kProfileSlots = 12;
 constexpr int kDefaultsSlot = 31;
@@ -568,6 +567,10 @@ struct Wheel {
     // After Back, that entry's submenu stays closed until the highlight
     // has left it and come back.
     int peekSuppress = -1;
+    // Typing a name for a saved config.
+    bool naming = false;
+    int nameSlot = -1;
+    std::wstring nameBuf;
     // A submenu not read yet is read only once the highlight has rested on
     // its entry, since reading it runs the owner's code (WM_INITMENUPOPUP).
     int peekWait = -1;
@@ -1192,6 +1195,7 @@ static bool EnsureResources() {
 // While an item is being dragged there is one extra (empty) slot in the list.
 static int HighlightIndexAt(POINT pt);
 static double PeekRef();
+static std::wstring ProfileName(int slot);
 
 static int SlotCount() { return ItemCount() + (g.dragging ? 1 : 0); }
 
@@ -1675,6 +1679,49 @@ static void Render() {
                        DWRITE_MEASURING_MODE_NATURAL);
     }
 
+    // The name being typed for a saved config, above the cursor, with a
+    // hint until something is typed.
+    if (g.naming) {
+        setT(identity);
+        const bool empty = g.nameBuf.empty();
+        const std::wstring hint = L"Name for " + ProfileName(g.nameSlot) +
+                                  L": type it, Enter to keep, Esc to skip";
+        const std::wstring shown = empty ? hint : g.nameBuf + L"\x2502";
+        const float maxW = 320 * s;
+        IDWriteTextLayout* layout = nullptr;
+        if (SUCCEEDED(g.dw->CreateTextLayout(shown.c_str(),
+                                             UINT32(shown.size()), g.fmt,
+                                             maxW, 400 * s, &layout))) {
+            layout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+            DWRITE_TEXT_METRICS tm = {};
+            float tw = maxW, th = halfH * 2;
+            if (SUCCEEDED(layout->GetMetrics(&tm))) {
+                tw = std::min(maxW, tm.widthIncludingTrailingWhitespace);
+                th = std::max(th, tm.height);
+            }
+            const float cx = float(g.lastCursor.x - g.center.x) + c;
+            const float cy = float(g.lastCursor.y - g.center.y) + c;
+            const float ty = cy - 30 * s - th * 0.5f;
+            D2D1_ROUNDED_RECT rr;
+            rr.rect = RectF(cx - tw * 0.5f - pad, ty - th * 0.5f - 4 * s,
+                            cx + tw * 0.5f + pad, ty + th * 0.5f + 4 * s);
+            rr.radiusX = rr.radiusY = 5 * s;
+            const D2D1_COLOR_F bgc = Color(cfg.bgColor);
+            g.brush->SetColor(&bgc);
+            g.brush->SetOpacity(0.97f);
+            g.rt->FillRoundedRectangle(&rr, g.brush);
+            const D2D1_COLOR_F ac = Color(cfg.accentColor);
+            g.brush->SetColor(&ac);
+            g.rt->DrawRoundedRectangle(&rr, g.brush, 1.5f * s, nullptr);
+            const D2D1_COLOR_F col = Color(cfg.textColor);
+            g.brush->SetColor(&col);
+            g.brush->SetOpacity(empty ? 0.6f : 1.0f);
+            g.rt->DrawTextLayout(D2D1::Point2F(cx - tw * 0.5f, ty - th * 0.5f),
+                                 layout, g.brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            layout->Release();
+        }
+    }
+
     // Why a greyed option can't be chosen, shown just below the cursor while
     // it is highlighted.
     if (!g.dragging && !g.stack.empty()) {
@@ -2132,10 +2179,10 @@ static std::wstring ProfileKey(int slot, const wchar_t* key) {
 static bool ProfileUsed(int slot) {
     return Wh_GetIntValue(ProfileKey(slot, L"used").c_str(), 0) != 0;
 }
+// A config's name, typed in when it was saved or renamed.
 static std::wstring ProfileName(int slot) {
-    if (slot < int(cfg.profileNames.size()) && !cfg.profileNames[size_t(slot)].empty())
-        return cfg.profileNames[size_t(slot)];
-    return L"Profile " + std::to_wstring(slot + 1);
+    const std::wstring name = ReadStored(ProfileKey(slot, L"name").c_str());
+    return name.empty() ? L"Profile " + std::to_wstring(slot + 1) : name;
 }
 
 // The whole options subtree, reflecting cfg as it stands right now.
@@ -2209,6 +2256,7 @@ static Item BuildOptionsItem() {
     Item save = MI(L"Save config", ID_ACT_SAVE);
     Item load = MI(L"Load config", ID_OPT_SETTING);
     Item del = MI(L"Delete config", ID_OPT_SETTING);
+    Item ren = MI(L"Rename config", ID_OPT_SETTING);
     load.sub.push_back(
         question(L"Restore defaults", ID_ACT_LOADYES + kDefaultsSlot));
     load.sub.push_back(
@@ -2217,10 +2265,13 @@ static Item BuildOptionsItem() {
         if (!used[i]) continue;
         load.sub.push_back(question(ProfileName(i), ID_ACT_LOADYES + i));
         del.sub.push_back(question(ProfileName(i), ID_ACT_DELYES + i));
+        ren.sub.push_back(MI(ProfileName(i).c_str(), ID_ACT_RENAME + i));
     }
     if (del.sub.empty()) {
         del.disabled = true;
         del.why = L"No saved configs yet";
+        ren.disabled = true;
+        ren.why = L"No saved configs yet";
     }
     if (full) {
         save.disabled = true;
@@ -2228,6 +2279,7 @@ static Item BuildOptionsItem() {
     }
     manage.sub.push_back(std::move(save));
     manage.sub.push_back(std::move(load));
+    manage.sub.push_back(std::move(ren));
     manage.sub.push_back(std::move(del));
     root.sub.push_back(std::move(manage));
     return root;
@@ -2340,14 +2392,10 @@ static void ReturnToOptions(int entryId) {
     g.forceRender = true;
 }
 
+static void StartNaming(int slot);
+
 static void SaveProfile() {
-    // Prefer a free slot with no name set, so a deleted config's name isn't
-    // inherited by the next one saved.
     int slot = -1;
-    for (int i = 0; i < kProfileSlots && slot < 0; i++)
-        if (!ProfileUsed(i) &&
-            (i >= int(cfg.profileNames.size()) || cfg.profileNames[size_t(i)].empty()))
-            slot = i;
     for (int i = 0; i < kProfileSlots && slot < 0; i++)
         if (!ProfileUsed(i)) slot = i;
     if (slot < 0) return;  // all slots taken (Save is greyed then)
@@ -2356,6 +2404,7 @@ static void SaveProfile() {
                        int(std::lround(st.get() * 100.0f)));
     Wh_SetIntValue(ProfileKey(slot, L"used").c_str(), 1);
     ReturnToOptions(ID_ACT_SAVE);
+    StartNaming(slot);  // ask for a name; Esc keeps "Profile N"
 }
 
 // Applies stored values (x100) as in-menu choices; INT_MIN skips one.
@@ -2401,7 +2450,42 @@ static void DeleteProfile(int slot) {
     for (const Setting& st : Settings())
         Wh_DeleteValue(ProfileKey(slot, st.key).c_str());
     Wh_DeleteValue(ProfileKey(slot, L"used").c_str());
-    ReturnToOptions(3);  // the Delete entry
+    Wh_DeleteValue(ProfileKey(slot, L"name").c_str());
+    ReturnToOptions(4);  // the Delete entry
+}
+
+// Typing a name for a saved config: characters go into the name instead of
+// type-to-find, Enter or a click keeps it, Esc leaves the name as it was.
+static void StartNaming(int slot) {
+    g.naming = true;
+    g.nameSlot = slot;
+    g.nameBuf = ReadStored(ProfileKey(slot, L"name").c_str());
+    g.typed.clear();
+    g.forceRender = true;
+}
+
+static void EndNaming(bool keep) {
+    if (!g.naming) return;
+    g.naming = false;
+    if (keep) {
+        std::wstring name = g.nameBuf;
+        while (!name.empty() && name.back() == L' ') name.pop_back();
+        while (!name.empty() && name.front() == L' ') name.erase(0, 1);
+        const std::wstring key = ProfileKey(g.nameSlot, L"name");
+        if (name.empty())
+            Wh_DeleteValue(key.c_str());
+        else
+            Wh_SetStringValue(key.c_str(), name.c_str());
+    }
+    g.nameBuf.clear();
+    g.forceRender = true;
+    if (g.open) ReturnToOptions(ID_ACT_SAVE);  // show the new name
+}
+
+static void NamingChar(wchar_t ch) {
+    if (ch < 32 || g.nameBuf.size() >= 40) return;
+    g.nameBuf += ch;
+    g.forceRender = true;
 }
 
 // Config entries inside Menu options. Returns false for anything else.
@@ -2422,6 +2506,8 @@ static bool RunConfigAction(int id) {
         LoadProfile(id - ID_ACT_LOADYES);
     } else if (id >= ID_ACT_DELYES && id < ID_ACT_DELYES + kProfileSlots) {
         DeleteProfile(id - ID_ACT_DELYES);
+    } else if (id >= ID_ACT_RENAME && id < ID_ACT_RENAME + kProfileSlots) {
+        StartNaming(id - ID_ACT_RENAME);
     } else {
         return false;
     }
@@ -2997,6 +3083,11 @@ static void EndDrag(int at, bool commit) {
 
 static void CloseWheel() {
     if (!g.open) return;
+    if (g.naming) {
+        g.open = false;      // keep what was typed, without rebuilding
+        EndNaming(true);
+        g.open = true;
+    }
     EndDrag(g.dragFrom, false);
     g.pressed = false;
     g.open = false;
@@ -3128,6 +3219,12 @@ static int FindMatch(const std::wstring& needle, int from) {
 // Type-to-find. Letters accumulate into a search ("pro" -> Properties);
 // tapping the same letter again steps through the items that start with it.
 static void OnChar(wchar_t ch) {
+    if (g.open && g.naming) {
+        NamingChar(ch);
+        Touch();
+        return;
+    }
+    ch = wchar_t(std::towlower(ch));
     if (!g.open || g.dragging || ch < 32) return;
     const double now = Now();
     if (now - g.typedTime > cfg.typeResetSec) g.typed.clear();
@@ -3209,6 +3306,8 @@ static void OpenWheel(POINT pt) {
     g.dragging = false;
     g.typed.clear();
     g.stack.clear();
+    g.naming = false;
+    g.nameBuf.clear();
     g.sizeFloor = 0;
     g.peekWait = -1;
     g.peek.on = false;
@@ -3296,6 +3395,10 @@ static void ActivateIndex(int idx) {
     Touch();
     if (idx < 0 || idx >= ItemCount()) return;
     const Item it = g.stack.back().items[size_t(idx)];
+    if (g.naming) {  // a click while naming keeps the name
+        EndNaming(true);
+        return;
+    }
     if (it.disabled || it.id == ID_INFO) return;
     if (it.id == ID_BACK) {
         GoBack();
@@ -3536,7 +3639,7 @@ static void Tick(double dt) {
         }
     }
 
-    if (!g.closing && now - g.lastInput > cfg.idleTimeoutSec)
+    if (!g.closing && !g.naming && now - g.lastInput > cfg.idleTimeoutSec)
         StartClose(cfg.fadeOutSec, true);
 
     float o = float(std::min(1.0, (now - g.openTime) / cfg.fadeInSec));
@@ -3767,6 +3870,18 @@ static bool IsMouseDown(UINT message) {
 // they are dispatched, as a menu loop does. Typed characters arrive
 // separately as WM_CHAR.
 static void OnKey(UINT vk) {
+    if (g.naming) {
+        Touch();
+        if (vk == VK_RETURN) {
+            EndNaming(true);
+        } else if (vk == VK_ESCAPE) {
+            EndNaming(false);
+        } else if (vk == VK_BACK && !g.nameBuf.empty()) {
+            g.nameBuf.pop_back();
+            g.forceRender = true;
+        }
+        return;
+    }
     switch (vk) {
         case VK_ESCAPE: OnEscape(); break;
         case VK_UP:     KeyStep(-1); break;
@@ -3902,9 +4017,6 @@ static void LoadConfig() {
         if (ci.name.empty()) break;
         if (!ci.command.empty()) cfg.customItems.push_back(ci);
     }
-    cfg.profileNames.clear();
-    for (int i = 0; i < kProfileSlots; i++)
-        cfg.profileNames.push_back(StrSetting(L"profileNames[%d]", i));
     cfg.copyNames = Split(ToLower(StrSetting(L"copyNames")), L';');
     cfg.pasteNames = Split(ToLower(StrSetting(L"pasteNames")), L';');
     cfg.neverPreselect = Split(ToLower(StrSetting(L"neverPreselect")), L';');
@@ -4134,7 +4246,7 @@ static bool RunWheel(HMENU hMenu, UINT flags, int x, int y, HWND owner,
                 continue;
             }
             if (msg.message == WM_CHAR) {
-                OnChar(wchar_t(std::towlower(wchar_t(msg.wParam))));
+                OnChar(wchar_t(msg.wParam));  // as typed: a name keeps its case
                 continue;
             }
             if (msg.message == WM_SYSKEYDOWN) {

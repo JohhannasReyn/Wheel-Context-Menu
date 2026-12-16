@@ -67,12 +67,14 @@ also be changed on the spot from **Menu options**, the last entry in the
 menu. A choice made there holds until you change that same setting in Windhawk,
 which then takes over again.
 
-Menu options also ends with **Manage configs**: **Save config**, **Load
-config** and **Delete config**. Save keeps the current choices as "Profile
-1", "Profile 2" and so on (rename them in the mod's settings). Load lists
-them along with **Restore defaults** (the mod's shipped settings) and **Use
-Windhawk settings** (drops every choice made in the menu). Loading,
-restoring and deleting each ask "Are you sure?" first, opening on No.
+Menu options also ends with **Manage configs**: save the current choices
+as a config, load one, rename one, or delete one. Saving asks for a name:
+type it and press Enter (Esc keeps "Profile 1", "Profile 2" and so on), and
+**Rename config** changes it later. Load also offers **Restore defaults**
+(the mod's shipped settings) and **Use Windhawk settings** (drops every
+choice made in the menu). Loading, restoring and deleting ask "Are you
+sure?" first, opening on No. Configs live only in the menu, not on the
+mod's Settings tab, since that page is fixed and can't list them.
 
 | Setting | What it does |
 |---|---|
@@ -84,7 +86,6 @@ restoring and deleting each ask "Are you sure?" first, opening on No.
 | Expand submenus on hover | The highlighted entry's submenu opens at once; on by default. Keeps the parent menu on show (Stack outward or Alternate; not Replace), so the menu under the cursor never moves |
 | Submenu expansion time | How long the opening animation runs (50 to 450 ms from Menu options; any value in Windhawk) |
 | Submenu expansion animation | Fade in, grow out from the parent, fan out from the entry, or none |
-| Saved config names | Names for the configs saved from Menu options; blank shows as "Profile N" |
 | Click on empty space | What a click inside the wheel but off any label does: choose the highlighted item, nothing, close, or go back |
 | Show the last choice | A greyed, non-selectable note of what you last chose from a wheel and how long ago: off, top of the list, bottom of the list, or centre of the wheel |
 | Theme | Dark, light, or match Windows |
