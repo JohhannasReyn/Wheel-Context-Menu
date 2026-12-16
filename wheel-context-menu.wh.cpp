@@ -257,6 +257,26 @@ takes the menu, so use one at a time.
 - neverPreselect: Delete
   $name: Never highlight on open
   $description: Items that are never highlighted when the wheel opens, so a stray click cannot repeat them.
+- configAction: none
+  $name: Saved configs
+  $description: >-
+    Saves, loads, renames or deletes the config in the slot below. It runs
+    once, the next time a menu opens after you save these settings. To run
+    the same action on the same slot again, set this to Nothing first. The
+    slots and their names are listed in the menu under Menu options, Manage
+    configs.
+  $options:
+  - none: Nothing
+  - save: Save the current choices to the slot
+  - load: Load the slot
+  - rename: Rename the slot
+  - delete: Delete the slot
+- configSlot: 1
+  $name: Config slot
+  $description: 1 to 12, the same slots as Profile 1 to Profile 12 in the menu.
+- configName: ""
+  $name: Config name
+  $description: The name for Save and Rename. Left empty, the slot is called "Profile N".
 */
 // ==/WindhawkModSettings==
 
@@ -1679,47 +1699,116 @@ static void Render() {
                        DWRITE_MEASURING_MODE_NATURAL);
     }
 
-    // The name being typed for a saved config, above the cursor, with a
-    // hint until something is typed.
+    // The name being typed for a saved config: a small panel above the
+    // cursor with a title, an input field holding the name, and a hint.
     if (g.naming) {
         setT(identity);
-        const bool empty = g.nameBuf.empty();
-        const std::wstring hint = L"Name for " + ProfileName(g.nameSlot) +
-                                  L": type it, Enter to keep, Esc to skip";
-        const std::wstring shown = empty ? hint : g.nameBuf + L"\x2502";
-        const float maxW = 320 * s;
-        IDWriteTextLayout* layout = nullptr;
-        if (SUCCEEDED(g.dw->CreateTextLayout(shown.c_str(),
-                                             UINT32(shown.size()), g.fmt,
-                                             maxW, 400 * s, &layout))) {
-            layout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        // The shared format centres text in its box; these lay out from the
+        // top-left corner instead, so the text lands where it is measured.
+        auto line = [&](const std::wstring& txt) -> IDWriteTextLayout* {
+            IDWriteTextLayout* l = nullptr;
+            if (FAILED(g.dw->CreateTextLayout(txt.c_str(), UINT32(txt.size()),
+                                              g.fmt, 4000 * s, 400 * s, &l)))
+                return nullptr;
+            l->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            l->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            l->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+            return l;
+        };
+        auto size = [&](IDWriteTextLayout* l, float* w, float* h) {
             DWRITE_TEXT_METRICS tm = {};
-            float tw = maxW, th = halfH * 2;
-            if (SUCCEEDED(layout->GetMetrics(&tm))) {
-                tw = std::min(maxW, tm.widthIncludingTrailingWhitespace);
-                th = std::max(th, tm.height);
+            *w = 0;
+            *h = halfH * 2;
+            if (l && SUCCEEDED(l->GetMetrics(&tm))) {
+                *w = tm.widthIncludingTrailingWhitespace;
+                *h = tm.height;
             }
+        };
+        const bool empty = g.nameBuf.empty();
+        IDWriteTextLayout* title = line(L"Name for " + ProfileName(g.nameSlot));
+        IDWriteTextLayout* field = line(
+            empty ? L"Profile " + std::to_wstring(g.nameSlot + 1) : g.nameBuf);
+        IDWriteTextLayout* hint = line(L"Enter to keep \x00B7 Esc to skip");
+        if (title && field && hint) {
+            float titleW, titleH, textW, textH, hintW, hintH;
+            size(title, &titleW, &titleH);
+            size(field, &textW, &textH);
+            size(hint, &hintW, &hintH);
+            const float gap = 5 * s, inPad = 6 * s;
+            const float fieldW = std::max({240 * s, titleW, hintW});
+            const float fieldH = textH + 2 * inPad;
+            const float panelW = fieldW + 2 * pad;
+            const float panelH = titleH + fieldH + hintH + 2 * gap + 2 * pad;
             const float cx = float(g.lastCursor.x - g.center.x) + c;
             const float cy = float(g.lastCursor.y - g.center.y) + c;
-            const float ty = cy - 30 * s - th * 0.5f;
-            D2D1_ROUNDED_RECT rr;
-            rr.rect = RectF(cx - tw * 0.5f - pad, ty - th * 0.5f - 4 * s,
-                            cx + tw * 0.5f + pad, ty + th * 0.5f + 4 * s);
-            rr.radiusX = rr.radiusY = 5 * s;
+            const float x0 = cx - panelW * 0.5f;
+            const float y0 = cy - 26 * s - panelH;
+
+            D2D1_ROUNDED_RECT panel;
+            panel.rect = RectF(x0, y0, x0 + panelW, y0 + panelH);
+            panel.radiusX = panel.radiusY = 6 * s;
             const D2D1_COLOR_F bgc = Color(cfg.bgColor);
             g.brush->SetColor(&bgc);
             g.brush->SetOpacity(0.97f);
-            g.rt->FillRoundedRectangle(&rr, g.brush);
+            g.rt->FillRoundedRectangle(&panel, g.brush);
+            const D2D1_COLOR_F oc = Color(cfg.outlineColor);
+            g.brush->SetColor(&oc);
+            g.brush->SetOpacity(0.6f);
+            g.rt->DrawRoundedRectangle(&panel, g.brush, 1.0f * s, nullptr);
+
+            const D2D1_COLOR_F col = Color(cfg.textColor);
+            const float fx = x0 + pad;
+            float y = y0 + pad;
+            g.brush->SetColor(&col);
+            g.brush->SetOpacity(0.8f);
+            g.rt->DrawTextLayout(D2D1::Point2F(fx, y), title, g.brush,
+                                 D2D1_DRAW_TEXT_OPTIONS_NONE);
+            y += titleH + gap;
+
+            // The field: a solid inset with the accent border, so the name
+            // reads on any desktop.
+            D2D1_ROUNDED_RECT box;
+            box.rect = RectF(fx, y, fx + fieldW, y + fieldH);
+            box.radiusX = box.radiusY = 4 * s;
+            g.brush->SetColor(&bgc);
+            g.brush->SetOpacity(1.0f);
+            g.rt->FillRoundedRectangle(&box, g.brush);
+            g.brush->SetColor(&col);
+            g.brush->SetOpacity(0.07f);
+            g.rt->FillRoundedRectangle(&box, g.brush);
             const D2D1_COLOR_F ac = Color(cfg.accentColor);
             g.brush->SetColor(&ac);
-            g.rt->DrawRoundedRectangle(&rr, g.brush, 1.5f * s, nullptr);
-            const D2D1_COLOR_F col = Color(cfg.textColor);
+            g.brush->SetOpacity(1.0f);
+            g.rt->DrawRoundedRectangle(&box, g.brush, 1.5f * s, nullptr);
+
+            // A long name scrolls so its end and the caret stay in view.
+            const float innerW = fieldW - 2 * inPad;
+            const float shownW = empty ? 0.0f : textW;
+            const float shift = std::min(0.0f, innerW - shownW - 2 * s);
+            const float tx = fx + inPad + shift, ty = y + inPad;
+            g.rt->PushAxisAlignedClip(
+                RectF(fx + inPad * 0.5f, y, fx + fieldW - inPad * 0.5f,
+                      y + fieldH),
+                D2D1_ANTIALIAS_MODE_ALIASED);
             g.brush->SetColor(&col);
-            g.brush->SetOpacity(empty ? 0.6f : 1.0f);
-            g.rt->DrawTextLayout(D2D1::Point2F(cx - tw * 0.5f, ty - th * 0.5f),
-                                 layout, g.brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
-            layout->Release();
+            g.brush->SetOpacity(empty ? 0.4f : 1.0f);
+            g.rt->DrawTextLayout(D2D1::Point2F(tx, ty), field, g.brush,
+                                 D2D1_DRAW_TEXT_OPTIONS_NONE);
+            const float caretX = tx + shownW + 1 * s;
+            g.brush->SetOpacity(1.0f);
+            g.rt->DrawLine(D2D1::Point2F(caretX, ty + 1 * s),
+                           D2D1::Point2F(caretX, ty + textH - 1 * s), g.brush,
+                           1.2f * s);
+            g.rt->PopAxisAlignedClip();
+            y += fieldH + gap;
+
+            g.brush->SetOpacity(0.6f);
+            g.rt->DrawTextLayout(D2D1::Point2F(fx, y), hint, g.brush,
+                                 D2D1_DRAW_TEXT_OPTIONS_NONE);
         }
+        if (title) title->Release();
+        if (field) field->Release();
+        if (hint) hint->Release();
     }
 
     // Why a greyed option can't be chosen, shown just below the cursor while
@@ -1737,6 +1826,9 @@ static void Render() {
                                                  UINT32(why.size()), g.fmt,
                                                  maxW, 400 * s, &layout))) {
                 layout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+                // Lay out from the top-left; the shared format centres.
+                layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
                 DWRITE_TEXT_METRICS tm = {};
                 float tw = maxW, th = halfH * 2;
                 if (SUCCEEDED(layout->GetMetrics(&tm))) {
@@ -2394,15 +2486,34 @@ static void ReturnToOptions(int entryId) {
 
 static void StartNaming(int slot);
 
+// The current choices, stored in a slot (x100, like the overrides).
+static void StoreProfile(int slot) {
+    for (const Setting& st : Settings())
+        Wh_SetIntValue(ProfileKey(slot, st.key).c_str(),
+                       int(std::lround(st.get() * 100.0f)));
+    Wh_SetIntValue(ProfileKey(slot, L"used").c_str(), 1);
+}
+
+static std::vector<int> StoredProfile(int slot) {
+    std::vector<int> vals;
+    for (const Setting& st : Settings())
+        vals.push_back(Wh_GetIntValue(ProfileKey(slot, st.key).c_str(), INT_MIN));
+    return vals;
+}
+
+static void EraseProfile(int slot) {
+    for (const Setting& st : Settings())
+        Wh_DeleteValue(ProfileKey(slot, st.key).c_str());
+    Wh_DeleteValue(ProfileKey(slot, L"used").c_str());
+    Wh_DeleteValue(ProfileKey(slot, L"name").c_str());
+}
+
 static void SaveProfile() {
     int slot = -1;
     for (int i = 0; i < kProfileSlots && slot < 0; i++)
         if (!ProfileUsed(i)) slot = i;
     if (slot < 0) return;  // all slots taken (Save is greyed then)
-    for (const Setting& st : Settings())
-        Wh_SetIntValue(ProfileKey(slot, st.key).c_str(),
-                       int(std::lround(st.get() * 100.0f)));
-    Wh_SetIntValue(ProfileKey(slot, L"used").c_str(), 1);
+    StoreProfile(slot);
     ReturnToOptions(ID_ACT_SAVE);
     StartNaming(slot);  // ask for a name; Esc keeps "Profile N"
 }
@@ -2418,10 +2529,7 @@ static void ApplyValues(const std::vector<int>& vals) {
 }
 
 static void LoadProfile(int slot) {
-    std::vector<int> vals;
-    for (const Setting& st : Settings())
-        vals.push_back(Wh_GetIntValue(ProfileKey(slot, st.key).c_str(), INT_MIN));
-    ApplyValues(vals);
+    ApplyValues(StoredProfile(slot));
     if (cfg.hoverSubs && cfg.menuMode == 0) cfg.menuMode = 1;
     g.scale = g.dpiScale * cfg.textScale;
     g.side = cfg.preferLeft ? -1 : 1;
@@ -2447,10 +2555,7 @@ static void RestoreDefaults() {
 }
 
 static void DeleteProfile(int slot) {
-    for (const Setting& st : Settings())
-        Wh_DeleteValue(ProfileKey(slot, st.key).c_str());
-    Wh_DeleteValue(ProfileKey(slot, L"used").c_str());
-    Wh_DeleteValue(ProfileKey(slot, L"name").c_str());
+    EraseProfile(slot);
     ReturnToOptions(4);  // the Delete entry
 }
 
@@ -3950,6 +4055,44 @@ static bool ParseColor(const std::wstring& text, uint32_t* out) {
     return true;
 }
 
+// "Saved configs" on the mod's Settings tab. The page can't reset the choice
+// after it runs, so the last action done is remembered and a later save of
+// the settings doesn't repeat it. Runs inside LoadConfig, on a wheel thread.
+static void RunSettingsAction() {
+    const std::wstring action = StrSetting(L"configAction");
+    const int slot = std::clamp(Wh_GetIntSetting(L"configSlot"), 1,
+                                kProfileSlots) - 1;
+    std::wstring name = StrSetting(L"configName");
+    while (!name.empty() && name.back() == L' ') name.pop_back();
+    while (!name.empty() && name.front() == L' ') name.erase(0, 1);
+    if (name.size() > 40) name.resize(40);
+    const wchar_t kDone[] = L"settingsActionDone";
+    if (action.empty() || action == L"none") {
+        Wh_DeleteValue(kDone);
+        return;
+    }
+    const std::wstring sig =
+        action + L"|" + std::to_wstring(slot) + L"|" + name;
+    if (ReadStored(kDone) == sig) return;
+    Wh_SetStringValue(kDone, sig.c_str());
+    const std::wstring nameKey = ProfileKey(slot, L"name");
+    if (action == L"save") {
+        StoreProfile(slot);
+        if (!name.empty()) Wh_SetStringValue(nameKey.c_str(), name.c_str());
+    } else if (action == L"load") {
+        if (ProfileUsed(slot)) ApplyValues(StoredProfile(slot));
+    } else if (action == L"rename") {
+        if (!ProfileUsed(slot)) return;
+        if (name.empty())
+            Wh_DeleteValue(nameKey.c_str());
+        else
+            Wh_SetStringValue(nameKey.c_str(), name.c_str());
+    } else if (action == L"delete") {
+        EraseProfile(slot);
+    }
+    Wh_Log(L"Saved configs: %s on slot %d", action.c_str(), slot + 1);
+}
+
 // Reads the mod's settings. Choices made in "Menu options" are kept in the
 // mod's storage and laid over the top, until the settings are next changed
 // in Windhawk, at which point Windhawk's values win again.
@@ -4041,6 +4184,7 @@ static void LoadConfig() {
         if (v != INT_MIN) all[k].set(float(v) / 100.0f);
     }
     g_baseSnap = base;
+    RunSettingsAction();
     // Submenus on hover need the parent on show.
     if (cfg.hoverSubs && cfg.menuMode == 0) cfg.menuMode = 1;
 }

@@ -73,8 +73,12 @@ type it and press Enter (Esc keeps "Profile 1", "Profile 2" and so on), and
 **Rename config** changes it later. Load also offers **Restore defaults**
 (the mod's shipped settings) and **Use Windhawk settings** (drops every
 choice made in the menu). Loading, restoring and deleting ask "Are you
-sure?" first, opening on No. Configs live only in the menu, not on the
-mod's Settings tab, since that page is fixed and can't list them.
+sure?" first, opening on No.
+
+The same actions are on the mod's Settings tab under **Saved configs**: pick
+an action, a slot (1 to 12) and, for Save or Rename, a name, then save the
+settings. The action runs once, when the next menu opens. That page can't
+list the slots, so check their names in the menu under Manage configs.
 
 | Setting | What it does |
 |---|---|
@@ -101,6 +105,7 @@ mod's Settings tab, since that page is fixed and can't list them.
 | Hidden items | Menu items to leave out, by name, with `*` wildcards |
 | Custom items | Extra entries that open a program, document or URL |
 | Copy / Paste item names, Never highlight on open | Names used for the Paste-after-Copy behavior and for items that are never pre-highlighted (Delete by default) |
+| Saved configs, Config slot, Config name | Save, load, rename or delete a saved config from this page; runs once when the next menu opens |
 
 The copy, paste and delete names default to English. Change them if Windows
 is set to another language.
