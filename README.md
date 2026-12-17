@@ -73,7 +73,7 @@ type it and press Enter (Esc keeps "Profile 1", "Profile 2" and so on), and
 **Rename config** changes it later. Load also offers **Restore defaults**
 (the mod's shipped settings) and **Use Windhawk settings** (drops every
 choice made in the menu). Loading, restoring and deleting ask "Are you
-sure?" first, opening on No.
+sure?" first, opening on No. Config names must differ from each other.
 
 The same actions are on the mod's Settings tab under **Saved configs**: pick
 an action, a slot (1 to 12) and, for Save or Rename, a name, then save the

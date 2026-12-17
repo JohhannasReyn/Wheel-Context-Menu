@@ -66,8 +66,12 @@ name: type it and press Enter (Esc keeps "Profile 1", "Profile 2" and so
 on); **Rename config** changes it later. Load also offers **Restore
 defaults** (the mod's shipped settings) and **Use Windhawk settings**
 (drops every choice made in the menu). Loading, restoring and deleting ask
-"Are you sure?" first. Configs live only in the menu, not on the mod's
-Settings tab, since that page can't list them.
+"Are you sure?" first. Config names must differ from each other.
+
+The same actions are on the Settings tab under **Saved configs**: pick an
+action, a slot (1 to 12) and, for Save or Rename, a name, then save the
+settings. It runs once, when the next menu opens. That page can't list the
+slots, so check their names under Manage configs.
 
 ## Windows 11
 
@@ -591,6 +595,8 @@ struct Wheel {
     bool naming = false;
     int nameSlot = -1;
     std::wstring nameBuf;
+    std::wstring nameTitle;  // "Name for Profile 2", fixed while typing
+    bool nameTaken = false;  // the last Enter hit a name already in use
     // A submenu not read yet is read only once the highlight has rested on
     // its entry, since reading it runs the owner's code (WM_INITMENUPOPUP).
     int peekWait = -1;
@@ -659,8 +665,7 @@ static bool g_classRegistered = false;
 static std::atomic<bool> g_busy{false};
 static std::atomic<bool> g_unloading{false};
 static std::atomic<bool> g_cfgDirty{true};
-static std::atomic<bool> g_dropOverrides{false};    // drop them all
-static std::atomic<bool> g_settingsChanged{false};  // drop the changed ones
+static std::atomic<bool> g_dropOverrides{false};  // drop them all
 // The Windhawk values of the in-menu options when last loaded.
 static std::vector<float> g_baseSnap;
 
@@ -1725,10 +1730,12 @@ static void Render() {
             }
         };
         const bool empty = g.nameBuf.empty();
-        IDWriteTextLayout* title = line(L"Name for " + ProfileName(g.nameSlot));
+        IDWriteTextLayout* title = line(g.nameTitle);
         IDWriteTextLayout* field = line(
             empty ? L"Profile " + std::to_wstring(g.nameSlot + 1) : g.nameBuf);
-        IDWriteTextLayout* hint = line(L"Enter to keep \x00B7 Esc to skip");
+        IDWriteTextLayout* hint =
+            line(g.nameTaken ? L"That name is used already \x00B7 Esc to skip"
+                             : L"Enter to keep \x00B7 Esc to skip");
         if (title && field && hint) {
             float titleW, titleH, textW, textH, hintW, hintH;
             size(title, &titleW, &titleH);
@@ -2277,6 +2284,34 @@ static std::wstring ProfileName(int slot) {
     return name.empty() ? L"Profile " + std::to_wstring(slot + 1) : name;
 }
 
+// A name already used by another config, or by a built-in Load entry.
+static bool NameTaken(const std::wstring& name, int slot) {
+    const std::wstring n = ToLower(name);
+    if (n == L"restore defaults" || n == L"use windhawk settings") return true;
+    for (int i = 0; i < kProfileSlots; i++)
+        if (i != slot && ProfileUsed(i) && ToLower(ProfileName(i)) == n)
+            return true;
+    return false;
+}
+
+// An in-menu choice is stored together with the Windhawk value it replaced
+// ("<key>.base"), so a later change of that setting in Windhawk is noticed
+// even across restarts.
+static std::wstring BaseKey(const wchar_t* key) {
+    return std::wstring(key) + L".base";
+}
+static void SetOverride(size_t k, int value) {
+    const Setting& st = Settings()[k];
+    Wh_SetIntValue(st.key, value);
+    if (k < g_baseSnap.size())
+        Wh_SetIntValue(BaseKey(st.key).c_str(),
+                       int(std::lround(g_baseSnap[k] * 100.0f)));
+}
+static void DropOverride(const wchar_t* key) {
+    Wh_DeleteValue(key);
+    Wh_DeleteValue(BaseKey(key).c_str());
+}
+
 // The whole options subtree, reflecting cfg as it stands right now.
 static Item BuildOptionsItem() {
     Item root;
@@ -2331,6 +2366,7 @@ static Item BuildOptionsItem() {
         Item q;
         q.text = text;
         q.id = ID_OPT_SETTING;
+        q.cmd = UINT(yesId);  // tells entries with the same name apart
         Item ask = MI(L"Are you sure?", ID_INFO);
         ask.disabled = true;
         q.sub.push_back(std::move(ask));
@@ -2355,9 +2391,10 @@ static Item BuildOptionsItem() {
         question(L"Use Windhawk settings", ID_ACT_LOADYES + kWindhawkSlot));
     for (int i = 0; i < kProfileSlots; i++) {
         if (!used[i]) continue;
-        load.sub.push_back(question(ProfileName(i), ID_ACT_LOADYES + i));
-        del.sub.push_back(question(ProfileName(i), ID_ACT_DELYES + i));
-        ren.sub.push_back(MI(ProfileName(i).c_str(), ID_ACT_RENAME + i));
+        const std::wstring name = ProfileName(i);
+        load.sub.push_back(question(name, ID_ACT_LOADYES + i));
+        del.sub.push_back(question(name, ID_ACT_DELYES + i));
+        ren.sub.push_back(MI(name.c_str(), ID_ACT_RENAME + i));
     }
     if (del.sub.empty()) {
         del.disabled = true;
@@ -2431,11 +2468,12 @@ static void ApplyOption(int id) {
         IsSetting(all[k], L"opt_Textsize"))
         ResetListViews();
     // Remember it; see LoadConfig for how this meets the mod's settings.
-    Wh_SetIntValue(all[k].key,
-                   int(std::lround(all[k].choices[c].value * 100.0f)));
+    SetOverride(k, int(std::lround(all[k].choices[c].value * 100.0f)));
     // Turning hover on may have moved submenus off "Replace"; keep that.
     if (IsSetting(all[k], L"opt_Hoversubmenus") && cfg.hoverSubs)
-        Wh_SetIntValue(L"opt_Submenus", cfg.menuMode * 100);
+        for (size_t m = 0; m < all.size(); m++)
+            if (IsSetting(all[m], L"opt_Submenus"))
+                SetOverride(m, cfg.menuMode * 100);
 }
 
 static void CloseWheel();
@@ -2524,7 +2562,7 @@ static void ApplyValues(const std::vector<int>& vals) {
     for (size_t k = 0; k < all.size() && k < vals.size(); k++) {
         if (vals[k] == INT_MIN) continue;
         all[k].set(float(vals[k]) / 100.0f);
-        Wh_SetIntValue(all[k].key, vals[k]);  // becomes the override
+        SetOverride(k, vals[k]);  // becomes the override
     }
 }
 
@@ -2565,17 +2603,29 @@ static void StartNaming(int slot) {
     g.naming = true;
     g.nameSlot = slot;
     g.nameBuf = ReadStored(ProfileKey(slot, L"name").c_str());
+    g.nameTitle = L"Name for " + ProfileName(slot);
+    g.nameTaken = false;
     g.typed.clear();
     g.forceRender = true;
 }
 
 static void EndNaming(bool keep) {
     if (!g.naming) return;
+    std::wstring name = g.nameBuf;
+    while (!name.empty() && name.back() == L' ') name.pop_back();
+    while (!name.empty() && name.front() == L' ') name.erase(0, 1);
+    const std::wstring shown =
+        name.empty() ? L"Profile " + std::to_wstring(g.nameSlot + 1) : name;
+    if (keep && NameTaken(shown, g.nameSlot)) {
+        if (g.open) {  // say so and keep typing
+            g.nameTaken = true;
+            g.forceRender = true;
+            return;
+        }
+        keep = false;  // closing: leave the old name
+    }
     g.naming = false;
     if (keep) {
-        std::wstring name = g.nameBuf;
-        while (!name.empty() && name.back() == L' ') name.pop_back();
-        while (!name.empty() && name.front() == L' ') name.erase(0, 1);
         const std::wstring key = ProfileKey(g.nameSlot, L"name");
         if (name.empty())
             Wh_DeleteValue(key.c_str());
@@ -2590,6 +2640,7 @@ static void EndNaming(bool keep) {
 static void NamingChar(wchar_t ch) {
     if (ch < 32 || g.nameBuf.size() >= 40) return;
     g.nameBuf += ch;
+    g.nameTaken = false;
     g.forceRender = true;
 }
 
@@ -3009,6 +3060,7 @@ constexpr double kFirstLoadRestSec = 0.15;
 
 // Submenus on hover, as a peek (see Wheel::peek). Runs every frame.
 static void PeekSubmenus(POINT p, double now) {
+    if (g.naming) return;  // the wheel holds still while a name is typed
     const bool want = cfg.hoverSubs && cfg.menuMode != 0 && !g.stack.empty() &&
                       !g.dragging && !g.closing;
     const size_t top = g.stack.empty() ? 0 : g.stack.size() - 1;
@@ -3611,8 +3663,11 @@ static void OnLeftUp() {
     } else if (g.pressed) {
         g.pressed = false;
         // A click on a label always chooses it. A click on empty space (the
-        // hub, or between labels) does what the user has set.
-        if (g.pressSlot >= 0 || cfg.emptyClick == 0)
+        // hub, or between labels) does what the user has set; while a name
+        // is typed, any click just keeps the name.
+        if (g.naming)
+            EndNaming(true);
+        else if (g.pressSlot >= 0 || cfg.emptyClick == 0)
             ActivateIndex(target);
         else if (cfg.emptyClick == 2)
             CloseWheel();
@@ -3983,6 +4038,7 @@ static void OnKey(UINT vk) {
             EndNaming(false);
         } else if (vk == VK_BACK && !g.nameBuf.empty()) {
             g.nameBuf.pop_back();
+            g.nameTaken = false;
             g.forceRender = true;
         }
         return;
@@ -4071,14 +4127,24 @@ static void RunSettingsAction() {
         Wh_DeleteValue(kDone);
         return;
     }
-    const std::wstring sig =
-        action + L"|" + std::to_wstring(slot) + L"|" + name;
+    // Load and Delete don't use the name, so editing it doesn't repeat them.
+    const bool usesName = action == L"save" || action == L"rename";
+    const std::wstring sig = action + L"|" + std::to_wstring(slot) +
+                             (usesName ? L"|" + name : L"");
     if (ReadStored(kDone) == sig) return;
     Wh_SetStringValue(kDone, sig.c_str());
     const std::wstring nameKey = ProfileKey(slot, L"name");
+    if (usesName && !name.empty() && NameTaken(name, slot)) {
+        Wh_Log(L"Saved configs: the name \"%s\" is already used", name.c_str());
+        return;
+    }
     if (action == L"save") {
         StoreProfile(slot);
-        if (!name.empty()) Wh_SetStringValue(nameKey.c_str(), name.c_str());
+        // An empty name gives "Profile N", as the setting says.
+        if (name.empty())
+            Wh_DeleteValue(nameKey.c_str());
+        else
+            Wh_SetStringValue(nameKey.c_str(), name.c_str());
     } else if (action == L"load") {
         if (ProfileUsed(slot)) ApplyValues(StoredProfile(slot));
     } else if (action == L"rename") {
@@ -4164,26 +4230,36 @@ static void LoadConfig() {
     cfg.pasteNames = Split(ToLower(StrSetting(L"pasteNames")), L';');
     cfg.neverPreselect = Split(ToLower(StrSetting(L"neverPreselect")), L';');
 
+    // "Guide lines" has no Windhawk setting; it is only ever a choice.
+    cfg.guides = Config().guides;
+
     // An in-menu choice holds until that same setting is changed in
-    // Windhawk (or all are dropped), so naming a saved config, say,
-    // doesn't throw the choices away.
+    // Windhawk (or all are dropped). Each choice remembers the Windhawk
+    // value it replaced, so this works across restarts too.
     const std::vector<Setting>& all = Settings();
     std::vector<float> base;
     for (const Setting& st : all) base.push_back(st.get());
+    g_baseSnap = base;
     const bool dropAll = g_dropOverrides.exchange(false);
-    const bool changed = g_settingsChanged.exchange(false);
     for (size_t k = 0; k < all.size(); k++) {
-        const std::wstring key = all[k].key;
-        const bool touched = changed && k < g_baseSnap.size() &&
-                             std::fabs(g_baseSnap[k] - base[k]) > 1e-4f;
-        if (dropAll || touched) {
-            Wh_DeleteValue(key.c_str());
+        const wchar_t* key = all[k].key;
+        if (dropAll) {
+            DropOverride(key);
             continue;
         }
-        const int v = Wh_GetIntValue(key.c_str(), INT_MIN);
-        if (v != INT_MIN) all[k].set(float(v) / 100.0f);
+        const int v = Wh_GetIntValue(key, INT_MIN);
+        if (v == INT_MIN) continue;
+        const int now = int(std::lround(base[k] * 100.0f));
+        const std::wstring bk = BaseKey(key);
+        const int was = Wh_GetIntValue(bk.c_str(), INT_MIN);
+        if (was == INT_MIN) {
+            Wh_SetIntValue(bk.c_str(), now);  // stored before 0.3: keep it
+        } else if (was != now) {
+            DropOverride(key);  // changed in Windhawk since; Windhawk wins
+            continue;
+        }
+        all[k].set(float(v) / 100.0f);
     }
-    g_baseSnap = base;
     RunSettingsAction();
     // Submenus on hover need the parent on show.
     if (cfg.hoverSubs && cfg.menuMode == 0) cfg.menuMode = 1;
@@ -4567,8 +4643,8 @@ BOOL Wh_ModInit() {
 void Wh_ModSettingsChanged() {
     Wh_Log(L"Settings changed");
     // Picked up by the next wheel, on its own thread. A setting changed in
-    // Windhawk replaces what was chosen for it in "Menu options".
-    g_settingsChanged = true;
+    // Windhawk replaces what was chosen for it in "Menu options" (each
+    // choice remembers the Windhawk value it replaced; see LoadConfig).
     g_cfgDirty = true;
 }
 
